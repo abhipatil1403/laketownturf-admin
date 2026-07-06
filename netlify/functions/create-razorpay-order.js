@@ -37,7 +37,7 @@ exports.handler = async (event, context) => {
     console.error('Error creating Razorpay order:', error);
     return {
       statusCode: 500,
-      body: JSON.stringify({ error: 'Internal Server Error', details: error.message })
+      body: JSON.stringify({ error: 'Internal Server Error', details: error.message || error })
     };
   }
 };

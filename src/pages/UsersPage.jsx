@@ -131,7 +131,8 @@ export default function UsersPage() {
       </div>
 
       <div className="bg-darkNavySurface border border-cardBorder rounded-xl overflow-hidden shadow-xl">
-        <table className="w-full text-left border-collapse">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
           <thead>
             <tr className="bg-darkNavy/50 border-b border-cardBorder text-textSecondary text-sm uppercase tracking-wider">
               <th className="py-4 px-6 font-medium">Name</th>
@@ -232,9 +233,9 @@ export default function UsersPage() {
                 );
               })
             )}
-            
-          </tbody>
-        </table>
+            </tbody>
+          </table>
+        </div>
       </div>
 
       {/* Revocation Modal */}
