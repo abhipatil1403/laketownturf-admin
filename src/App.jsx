@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { onAuthStateChanged } from 'firebase/auth';
 import { doc, onSnapshot } from 'firebase/firestore';
 import { auth, db } from './firebase';
+import { useAdminNotifications } from './hooks/useAdminNotifications';
 
 import Login from './pages/Login';
 import AdminLayout from './components/AdminLayout';
@@ -19,6 +20,9 @@ function App() {
   const [user, setUser] = useState(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [loading, setLoading] = useState(true);
+
+  // Set up background notifications for the admin
+  useAdminNotifications(isAdmin);
 
   useEffect(() => {
     let unsubscribeSnapshot = null;
