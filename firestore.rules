@@ -1,0 +1,123 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Function to check if the user is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Function to check if the user is an admin
+    function isAdmin() {
+      return isAuthenticated()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', '') == 'admin';
+    }
+
+    function canPlay() {
+      return isAdmin() || (isAuthenticated()
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active');
+    }
+
+    // New players may only create their own pending profile.
+    match /users/{userId} {
+      function isOwner() {
+        return isAuthenticated() && request.auth.uid == userId;
+      }
+      allow read: if isOwner() || isAdmin() || (canPlay() && resource.data.status == 'active');
+      allow write: if isAdmin();
+      allow create: if isOwner()
+        && request.resource.data.uid == userId
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.role == 'user'
+        && request.resource.data.status == 'pending'
+        && request.resource.data.maintenanceCleared == false;
+      allow update: if isOwner()
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['name', 'savedPlayers', 'fcmToken']);
+    }
+
+    // A user can opt in to one profile-completion reminder before their user
+    // document exists. The scheduled server function owns delivery state.
+    match /profile_reminder_targets/{userId} {
+      function isReminderOwner() {
+        return isAuthenticated() && request.auth.uid == userId;
+      }
+      allow read, delete: if isReminderOwner();
+      allow create: if isReminderOwner()
+        && request.resource.data.keys().hasOnly(['uid', 'fcmToken', 'createdAt'])
+        && request.resource.data.uid == userId
+        && request.resource.data.fcmToken is string
+        && request.resource.data.fcmToken.size() > 0
+        && request.resource.data.createdAt == request.time;
+      allow update: if isReminderOwner()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['fcmToken'])
+        && request.resource.data.fcmToken is string
+        && request.resource.data.fcmToken.size() > 0;
+    }
+
+    // Slots Collection
+    // - Anyone can read slots (to see pricing)
+    // - Only admins can create/update/delete slots
+    match /slots/{slotId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Bookings Collection
+    // - Users can read bookings (needed to check slot availability)
+    // - Player submissions must await approval before a stamped receipt is available.
+    // - Users can update their own booking ONLY to change status to CANCELLED
+    match /bookings/{bookingId} {
+      function pendingSubmission() {
+        let booking = request.resource.data;
+        return canPlay() && booking.uid == request.auth.uid
+          && booking.bookingId == bookingId
+          && bookingId == 'booking_' + booking.slotId
+          && booking.status == 'pending_verification'
+          && booking.amount is number && booking.amount > 0
+          && booking.date is string;
+      }
+      allow read: if canPlay();
+      allow create: if isAdmin() || pendingSubmission();
+
+      allow update: if isAdmin();
+
+      // Allow users to cancel their own bookings
+      allow update: if canPlay()
+        && request.auth.uid == resource.data.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'paymentStatus'])
+        && request.resource.data.status == 'cancelled';
+
+      // Allow users to book (overwrite) a slot that was previously cancelled
+      allow update: if resource.data.status == 'cancelled' && pendingSubmission();
+
+      allow delete: if isAdmin();
+    }
+
+    // Settings Collection
+    // - Anyone authenticated can read settings (for maintenance mode check)
+    // - Only admins can write to settings
+    match /settings/{document=**} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    // Waitlists Collection
+    // - Anyone authenticated can read waitlists
+    // - Approved players can add/remove themselves (create/update)
+    // - Only admins can delete waitlists
+    match /waitlists/{waitlistId} {
+      allow read: if canPlay();
+      allow create, update: if canPlay();
+      allow delete: if isAdmin();
+    }
+
+    // Locks Collection
+    // - Used for temporarily locking slots during Razorpay checkout
+    match /locks/{lockId} {
+      allow read, write: if canPlay();
+    }
+  }
+}

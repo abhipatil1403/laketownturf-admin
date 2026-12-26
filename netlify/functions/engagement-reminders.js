@@ -1,0 +1,288 @@
+const { schedule } = require('@netlify/functions');
+const { initializeApp, cert, getApps } = require('firebase-admin/app');
+const { FieldValue, Timestamp, getFirestore } = require('firebase-admin/firestore');
+const { getMessaging } = require('firebase-admin/messaging');
+
+if (getApps().length === 0) {
+  const serviceAccountJson = process.env.FIREBASE_SERVICE_ACCOUNT;
+  if (serviceAccountJson) {
+    try {
+      initializeApp({ credential: cert(JSON.parse(serviceAccountJson)) });
+    } catch (error) {
+      console.error('Could not initialize Firebase Admin for engagement reminders:', error.message);
+    }
+  }
+}
+
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+const PROFILE_REMINDER_AFTER_MS = 2 * 60 * 60 * 1000;
+const BADGE_MILESTONES = [
+  [1, 'first_booking', 'First Booking'],
+  [5, 'bookings_5', 'High Five'],
+  [10, 'bookings_10', 'Perfect Ten'],
+  [25, 'bookings_25', 'Quarter Century'],
+  [50, 'bookings_50', 'Golden Fifty'],
+  [100, 'bookings_100', 'Century Booker'],
+  [250, 'bookings_250', 'Turf Legend'],
+];
+
+function istParts(date) {
+  const shifted = new Date(date.getTime() + IST_OFFSET_MS);
+  return {
+    year: shifted.getUTCFullYear(),
+    month: shifted.getUTCMonth() + 1,
+    day: shifted.getUTCDate(),
+    weekday: shifted.getUTCDay(),
+    hour: shifted.getUTCHours(),
+    minute: shifted.getUTCMinutes(),
+  };
+}
+
+function dateKey(year, month, day) {
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+function weekStartKey(year, month, day) {
+  const date = new Date(Date.UTC(year, month - 1, day));
+  const mondayOffset = (date.getUTCDay() + 6) % 7;
+  date.setUTCDate(date.getUTCDate() - mondayOffset);
+  return dateKey(date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate());
+}
+
+function shiftWeek(key, amount) {
+  const date = new Date(`${key}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + amount * 7);
+  return dateKey(date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate());
+}
+
+function bookingSession(booking, nowMs) {
+  if (!['confirmed', 'completed'].includes(String(booking.status || '').toLowerCase())) return null;
+  const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(booking.date || '');
+  const timeMatch = /^(\d{1,2}):(\d{2})$/.exec(booking.startTime || '');
+  const endMatch = /^(\d{1,2}):(\d{2})$/.exec(booking.endTime || '');
+  if (!dateMatch || !timeMatch || !endMatch) return null;
+
+  const [, year, month, day] = dateMatch.map(Number);
+  const [, startHour, startMinute] = timeMatch.map(Number);
+  const [, endHour, endMinute] = endMatch.map(Number);
+  let endDay = day;
+  if (endHour * 60 + endMinute <= startHour * 60 + startMinute) endDay += 1;
+  const endUtcMs = Date.UTC(year, month - 1, endDay, endHour, endMinute) - IST_OFFSET_MS;
+  if (endUtcMs > nowMs) return null;
+  const dayOfWeek = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+  return {
+    date: dateKey(year, month, day),
+    week: weekStartKey(year, month, day),
+    startHour,
+    weekend: dayOfWeek === 0 || dayOfWeek === 6,
+    guests: Array.isArray(booking.guests) ? booking.guests.length : 0,
+  };
+}
+
+function earnedBadges(bookings, nowMs) {
+  const counted = bookings.filter((booking) => ['confirmed', 'completed'].includes(String(booking.status || '').toLowerCase()));
+  const sessions = counted.map((booking) => bookingSession(booking, nowMs)).filter(Boolean);
+  const guestCount = sessions.reduce((sum, session) => sum + session.guests, 0);
+  const earned = BADGE_MILESTONES
+    .filter(([target]) => counted.length >= target)
+    .map(([, id, title]) => ({ id, title }));
+
+  const additional = [
+    [sessions.filter((session) => session.weekend).length >= 10, 'weekend_warrior', 'Weekend Warrior'],
+    [sessions.filter((session) => session.startHour < 12).length >= 10, 'early_bird', 'Early Bird'],
+    [sessions.filter((session) => session.startHour >= 18).length >= 10, 'night_owl', 'Night Owl'],
+    [guestCount >= 10, 'team_captain', 'Team Captain'],
+    [sessions.length >= 50, 'regular_player', 'Regular Player'],
+  ];
+  additional.forEach(([unlocked, id, title]) => {
+    if (unlocked) earned.push({ id, title });
+  });
+  return { earned, sessions, counted };
+}
+
+async function claimEvent(db, eventId) {
+  const ref = db.collection('notification_delivery').doc(eventId);
+  const acquired = await db.runTransaction(async (transaction) => {
+    const existing = await transaction.get(ref);
+    if (existing.exists) return false;
+    transaction.create(ref, { state: 'sending', createdAt: Timestamp.now() });
+    return true;
+  });
+  return acquired ? ref : null;
+}
+
+async function initializeBadgeBaseline(db, userDoc, earned) {
+  return db.runTransaction(async (transaction) => {
+    const currentUser = await transaction.get(userDoc.ref);
+    if (currentUser.get('engagementNotificationsInitialized') === true) return false;
+    transaction.update(userDoc.ref, { engagementNotificationsInitialized: true });
+    earned.forEach((badge) => {
+      const ref = db.collection('notification_delivery').doc(`badge_${userDoc.id}_${badge.id}`);
+      transaction.set(ref, { state: 'baseline', createdAt: Timestamp.now() });
+    });
+    return true;
+  });
+}
+
+async function claimNewBadges(db, userId, earned) {
+  if (earned.length === 0) return [];
+  const candidates = earned.map((badge) => ({
+    badge,
+    ref: db.collection('notification_delivery').doc(`badge_${userId}_${badge.id}`),
+  }));
+  return db.runTransaction(async (transaction) => {
+    const snapshots = await Promise.all(candidates.map(({ ref }) => transaction.get(ref)));
+    const fresh = candidates.filter((_, index) => !snapshots[index].exists);
+    fresh.forEach(({ ref }) => transaction.create(ref, { state: 'sending', createdAt: Timestamp.now() }));
+    return fresh;
+  });
+}
+
+async function sendClaimed(db, messaging, eventRefs, message) {
+  if (eventRefs.length === 0) return false;
+  try {
+    await messaging.send(message);
+    const batch = db.batch();
+    eventRefs.forEach((ref) => batch.set(ref, { state: 'sent', sentAt: Timestamp.now() }, { merge: true }));
+    await batch.commit();
+    return true;
+  } catch (error) {
+    const batch = db.batch();
+    eventRefs.forEach((ref) => batch.delete(ref));
+    await batch.commit();
+    if (error.code === 'messaging/registration-token-not-registered' ||
+        error.code === 'messaging/invalid-registration-token') {
+      console.warn('Removed a stale FCM delivery claim after token rejection.');
+    } else {
+      console.error('Engagement notification failed:', error.message);
+    }
+    return false;
+  }
+}
+
+async function processProfileReminders(db, messaging, nowMs) {
+  const targets = await db.collection('profile_reminder_targets').get();
+  for (const targetDoc of targets.docs) {
+    const target = targetDoc.data();
+    const createdAtMs = target.createdAt?.toMillis?.();
+    if (!target.fcmToken || target.reminderSentAt || !createdAtMs || nowMs - createdAtMs < PROFILE_REMINDER_AFTER_MS) continue;
+
+    const userDoc = await db.collection('users').doc(targetDoc.id).get();
+    if (userDoc.exists) {
+      const user = userDoc.data();
+      const complete = Boolean(user.name?.trim() && user.phone?.trim() &&
+        (user.type === 'outsider' ? user.address?.trim() : user.flatNo?.trim() && user.flatNo !== 'N/A'));
+      if (complete) {
+        await targetDoc.ref.delete();
+        continue;
+      }
+    }
+
+    const eventRef = await claimEvent(db, `profile_${targetDoc.id}`);
+    if (!eventRef) continue;
+    const sent = await sendClaimed(db, messaging, [eventRef], {
+      token: target.fcmToken,
+      notification: {
+        title: 'Your Lake Town Turf profile is waiting',
+        body: 'Finish your player details to request approval and start booking turf time.',
+      },
+      data: { link: 'laketownturf://complete_profile', kind: 'profile_reminder' },
+    });
+    if (sent) await targetDoc.ref.set({ reminderSentAt: FieldValue.serverTimestamp() }, { merge: true });
+  }
+}
+
+async function processPlayerEngagement(db, messaging, now) {
+  const usersSnapshot = await db.collection('users').where('status', '==', 'active').get();
+  const bookingsSnapshot = await db.collection('bookings')
+    .where('status', 'in', ['confirmed', 'completed', 'CONFIRMED', 'COMPLETED'])
+    .get();
+  const bookingsByUid = new Map();
+  bookingsSnapshot.forEach((doc) => {
+    const booking = doc.data();
+    if (!booking.uid) return;
+    const list = bookingsByUid.get(booking.uid) || [];
+    list.push(booking);
+    bookingsByUid.set(booking.uid, list);
+  });
+
+  const nowMs = now.getTime();
+  const local = istParts(now);
+  const currentWeek = weekStartKey(local.year, local.month, local.day);
+  const previousWeek = shiftWeek(currentWeek, -1);
+  const isSundayReminderWindow = local.weekday === 0 && local.hour === 10 && local.minute < 15;
+
+  const processUser = async (userDoc) => {
+    const user = userDoc.data();
+    const bookings = bookingsByUid.get(userDoc.id) || [];
+    const { earned, sessions, counted } = earnedBadges(bookings, nowMs);
+    if (user.engagementNotificationsInitialized !== true) {
+      // Seed existing achievements as already known so the first deployment does not
+      // send a burst of historical badge notifications to every established player.
+      await initializeBadgeBaseline(db, userDoc, earned);
+    } else if (user.fcmToken) {
+      const badgeEventRefs = await claimNewBadges(db, userDoc.id, earned);
+      if (badgeEventRefs.length > 0) {
+        const names = badgeEventRefs.map(({ badge }) => badge.title);
+        const title = names.length === 1 ? 'New badge unlocked!' : `${names.length} new badges unlocked!`;
+        const body = names.length === 1 ? `You earned ${names[0]}. See it in your player profile.`
+          : `${names.slice(0, 2).join(' and ')}${names.length > 2 ? `, plus ${names.length - 2} more` : ''}. See your badges in the player profile.`;
+        await sendClaimed(db, messaging, badgeEventRefs.map(({ ref }) => ref), {
+          token: user.fcmToken,
+          notification: { title, body },
+          data: { link: 'laketownturf://profile', kind: 'badge_unlocked' },
+        });
+      }
+    }
+
+    if (!user.fcmToken || !isSundayReminderWindow) return;
+    const bookedThisWeek = counted.some((booking) => booking.date >= currentWeek && booking.date < shiftWeek(currentWeek, 1));
+    if (bookedThisWeek) return;
+    const playedWeeks = new Set(sessions.map((session) => session.week));
+    let streak = 0;
+    let cursor = previousWeek;
+    while (playedWeeks.has(cursor)) {
+      streak += 1;
+      cursor = shiftWeek(cursor, -1);
+    }
+    if (streak === 0) return;
+
+    const eventRef = await claimEvent(db, `streak_${userDoc.id}_${currentWeek}`);
+    if (eventRef) {
+      await sendClaimed(db, messaging, [eventRef], {
+        token: user.fcmToken,
+        notification: {
+          title: 'Keep your turf streak going 🔥',
+          body: `You’re on a ${streak}-week run. Book a slot for this week to keep it alive.`,
+        },
+        data: { link: 'laketownturf://home', kind: 'streak_reminder' },
+      });
+    }
+  };
+
+  // Bound concurrent Firestore reads and FCM sends for larger player lists.
+  const concurrency = 8;
+  for (let index = 0; index < usersSnapshot.docs.length; index += concurrency) {
+    await Promise.all(usersSnapshot.docs.slice(index, index + concurrency).map(processUser));
+  }
+}
+
+async function handler() {
+  if (getApps().length === 0) {
+    console.error('Firebase Admin is not initialized; engagement reminders were skipped.');
+    return { statusCode: 500 };
+  }
+  const db = getFirestore();
+  const messaging = getMessaging();
+  try {
+    const now = new Date();
+    await processProfileReminders(db, messaging, now.getTime());
+    await processPlayerEngagement(db, messaging, now);
+    return { statusCode: 200 };
+  } catch (error) {
+    console.error('Engagement reminder run failed:', error);
+    return { statusCode: 500 };
+  }
+}
+
+exports.handler = schedule('*/15 * * * *', handler);

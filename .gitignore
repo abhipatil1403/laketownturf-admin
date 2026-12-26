@@ -30,3 +30,6 @@ dist-ssr
 
 # Generated UI previews and local checks
 /.ui-check/
+
+# Local Netlify folder
+.netlify
