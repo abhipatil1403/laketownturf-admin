@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom';
-import { LayoutDashboard, Users, Calendar, Clock, LogOut, Settings, Menu, X } from 'lucide-react';
+import { LayoutDashboard, Users, Calendar, Clock, LogOut, Settings, Menu, X, MessageSquare } from 'lucide-react';
 import { auth } from '../firebase';
 import { signOut } from 'firebase/auth';
 
@@ -41,6 +41,7 @@ export default function AdminLayout() {
     { name: 'Users', path: '/users', icon: <Users size={20} /> },
     { name: 'Slots', path: '/slots', icon: <Clock size={20} /> },
     { name: 'Bookings', path: '/bookings', icon: <Calendar size={20} /> },
+    { name: 'Feedback', path: '/feedback', icon: <MessageSquare size={20} /> },
     { name: 'Settings', path: '/settings', icon: <Settings size={20} /> },
   ];
 

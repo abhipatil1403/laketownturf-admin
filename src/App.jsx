@@ -12,6 +12,7 @@ import UsersPage from './pages/UsersPage';
 import SlotsPage from './pages/SlotsPage';
 import BookingsPage from './pages/BookingsPage';
 import SettingsPage from './pages/SettingsPage';
+import FeedbackPage from './pages/FeedbackPage';
 import PrivacyPolicy from './pages/PrivacyPolicy';
 import TermsOfService from './pages/TermsOfService';
 import AppRedirect from './pages/AppRedirect';
@@ -89,6 +90,7 @@ function App() {
           <Route path="slots" element={<SlotsPage />} />
           <Route path="bookings" element={<BookingsPage />} />
           <Route path="settings" element={<SettingsPage />} />
+          <Route path="feedback" element={<FeedbackPage />} />
         </Route>
       </Routes>
     </BrowserRouter>

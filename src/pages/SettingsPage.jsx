@@ -13,7 +13,9 @@ export default function SettingsPage() {
     maintenanceMode: false,
     maintenanceMessage: '',
     maintenanceStartDate: '',
-    maintenanceEndDate: ''
+    maintenanceEndDate: '',
+    officePhone: '',
+    officeEmail: ''
   });
   
   const [initialSettings, setInitialSettings] = useState(null);
@@ -30,13 +32,17 @@ export default function SettingsPage() {
           maintenanceMode: data.maintenanceMode || false,
           maintenanceMessage: data.maintenanceMessage || '',
           maintenanceStartDate: data.maintenanceStartDate || '',
-          maintenanceEndDate: data.maintenanceEndDate || ''
+          maintenanceEndDate: data.maintenanceEndDate || '',
+          officePhone: data.officePhone || '',
+          officeEmail: data.officeEmail || ''
         });
         setInitialSettings({
           maintenanceMode: data.maintenanceMode || false,
           maintenanceMessage: data.maintenanceMessage || '',
           maintenanceStartDate: data.maintenanceStartDate || '',
-          maintenanceEndDate: data.maintenanceEndDate || ''
+          maintenanceEndDate: data.maintenanceEndDate || '',
+          officePhone: data.officePhone || '',
+          officeEmail: data.officeEmail || ''
         });
       } else {
         // Fallback or empty if not exists
@@ -44,7 +50,9 @@ export default function SettingsPage() {
           maintenanceMode: false,
           maintenanceMessage: '',
           maintenanceStartDate: '',
-          maintenanceEndDate: ''
+          maintenanceEndDate: '',
+          officePhone: '',
+          officeEmail: ''
         });
       }
       setIsLoading(false);
@@ -218,6 +226,28 @@ export default function SettingsPage() {
           >
             <Save size={18} className="mr-2" />
             {isSaving ? 'Saving...' : 'Save Settings'}
+          </button>
+        </div>
+      </div>
+
+      <div className="bg-darkNavySurface border border-cardBorder rounded-xl overflow-hidden">
+        <div className="p-6 border-b border-cardBorder">
+          <h2 className="text-xl font-bold text-textPrimary mb-2">Office contact</h2>
+          <p className="text-textSecondary text-sm mb-5">These details appear under Contact Office in the app profile.</p>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label htmlFor="officePhone" className="block text-sm font-medium text-textSecondary mb-1">Office phone</label>
+              <input id="officePhone" name="officePhone" type="tel" value={settings.officePhone} onChange={handleChange} className="w-full bg-darkNavy border border-cardBorder rounded-lg p-3 text-textPrimary focus:outline-none focus:border-primaryGreen" placeholder="Add office phone number" />
+            </div>
+            <div>
+              <label htmlFor="officeEmail" className="block text-sm font-medium text-textSecondary mb-1">Office email</label>
+              <input id="officeEmail" name="officeEmail" type="email" value={settings.officeEmail} onChange={handleChange} className="w-full bg-darkNavy border border-cardBorder rounded-lg p-3 text-textPrimary focus:outline-none focus:border-primaryGreen" placeholder="Add office email address" />
+            </div>
+          </div>
+        </div>
+        <div className="p-4 bg-darkNavy/30 flex justify-end">
+          <button onClick={handleSave} disabled={isSaving} className="flex items-center bg-primaryGreen text-darkNavy font-semibold py-3 px-6 rounded-lg hover:bg-emerald-300 transition-colors disabled:opacity-50">
+            <Save size={18} className="mr-2" />{isSaving ? 'Saving...' : 'Save Office Contact'}
           </button>
         </div>
       </div>

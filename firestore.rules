@@ -104,6 +104,23 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    // Players can submit their own feedback; only admins can review it.
+    match /feedback/{feedbackId} {
+      allow create: if isAuthenticated()
+        && request.resource.data.keys().hasOnly(['uid', 'name', 'email', 'flatNo', 'category', 'message', 'status', 'createdAt'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.name is string
+        && request.resource.data.email is string
+        && request.resource.data.flatNo is string
+        && request.resource.data.category in ['Suggestion', 'Issue', 'Booking', 'Other']
+        && request.resource.data.message is string
+        && request.resource.data.message.size() >= 5
+        && request.resource.data.message.size() <= 2000
+        && request.resource.data.status == 'new'
+        && request.resource.data.createdAt == request.time;
+      allow read, update, delete: if isAdmin();
+    }
+
     // Waitlists Collection
     // - Anyone authenticated can read waitlists
     // - Approved players can add/remove themselves (create/update)
