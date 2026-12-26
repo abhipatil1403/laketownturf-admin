@@ -7,7 +7,7 @@ import { useAdminNotifications } from './hooks/useAdminNotifications';
 
 import Login from './pages/Login';
 import AdminLayout from './components/AdminLayout';
-import DashboardPage from './pages/DashboardPage';
+
 import UsersPage from './pages/UsersPage';
 import SlotsPage from './pages/SlotsPage';
 import BookingsPage from './pages/BookingsPage';
@@ -15,6 +15,8 @@ import SettingsPage from './pages/SettingsPage';
 import PrivacyPolicy from './pages/PrivacyPolicy';
 import TermsOfService from './pages/TermsOfService';
 import AppRedirect from './pages/AppRedirect';
+
+const DashboardPage = React.lazy(() => import('./pages/DashboardPage'));
 
 function App() {
   const [user, setUser] = useState(null);
@@ -82,7 +84,7 @@ function App() {
           path="/" 
           element={user && isAdmin ? <AdminLayout /> : <Navigate to="/login" />}
         >
-          <Route index element={<DashboardPage />} />
+          <Route index element={<React.Suspense fallback={<p role="status">Loading overview…</p>}><DashboardPage /></React.Suspense>} />
           <Route path="users" element={<UsersPage />} />
           <Route path="slots" element={<SlotsPage />} />
           <Route path="bookings" element={<BookingsPage />} />

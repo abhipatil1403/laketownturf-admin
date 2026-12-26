@@ -1,8 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { collection, onSnapshot, getDocs, doc, getDoc, setDoc } from 'firebase/firestore';
+import { collection, onSnapshot, getDocs, doc, setDoc } from 'firebase/firestore';
 import { db } from '../firebase';
-import { Settings, Save, AlertTriangle } from 'lucide-react';
-import { format } from 'date-fns';
+import { Save, AlertTriangle } from 'lucide-react';
 
 export default function SettingsPage() {
   const [isLoading, setIsLoading] = useState(true);
@@ -124,9 +123,9 @@ export default function SettingsPage() {
     <div className="space-y-6 max-w-4xl">
       <div>
         <h1 className="text-2xl font-bold text-textPrimary flex items-center">
-          <Settings className="mr-3 text-primaryGreen" /> Global Settings
+          Settings
         </h1>
-        <p className="text-textSecondary mt-1">Configure global application settings and maintenance mode.</p>
+        <p className="text-textSecondary mt-1">Pause bookings and tell players when the turf will reopen.</p>
       </div>
 
       {error && (
@@ -144,7 +143,7 @@ export default function SettingsPage() {
 
       <div className="bg-darkNavySurface border border-cardBorder rounded-xl overflow-hidden">
         <div className="p-6 border-b border-cardBorder">
-          <h2 className="text-xl font-bold text-textPrimary mb-4">Maintenance Mode</h2>
+          <h2 className="text-xl font-bold text-textPrimary mb-4">Maintenance</h2>
           
           <div className="space-y-6">
             {/* Toggle */}
@@ -161,18 +160,18 @@ export default function SettingsPage() {
                 <div className={`dot absolute left-1 top-1 bg-white w-6 h-6 rounded-full transition-transform ${settings.maintenanceMode ? 'transform translate-x-6' : ''}`}></div>
               </div>
               <div>
-                <div className="text-textPrimary font-medium">Enable Maintenance Mode</div>
-                <div className="text-textSecondary text-sm">When active, users cannot book slots. The app will display the maintenance message.</div>
+                <div className="text-textPrimary font-medium">Pause new bookings</div>
+                <div className="text-textSecondary text-sm">Players will see your message instead of available slots.</div>
               </div>
             </label>
 
             {/* Config Fields */}
             {settings.maintenanceMode && (
-              <div className="pl-18 space-y-4 pt-2 border-t border-cardBorder mt-4">
+              <div className="space-y-4 pt-5 border-t border-cardBorder mt-4">
                 <div>
-                  <label className="block text-sm font-medium text-textSecondary mb-1">Maintenance Message</label>
+                  <label htmlFor="maintenanceMessage" className="block text-sm font-medium text-textSecondary mb-1">Maintenance Message</label>
                   <textarea
-                    name="maintenanceMessage"
+                    id="maintenanceMessage" name="maintenanceMessage"
                     value={settings.maintenanceMessage}
                     onChange={handleChange}
                     rows="3"
@@ -183,20 +182,20 @@ export default function SettingsPage() {
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-sm font-medium text-textSecondary mb-1">Start Date (Optional)</label>
+                    <label htmlFor="maintenanceStartDate" className="block text-sm font-medium text-textSecondary mb-1">Start Date (Optional)</label>
                     <input
                       type="date"
-                      name="maintenanceStartDate"
+                      id="maintenanceStartDate" name="maintenanceStartDate"
                       value={settings.maintenanceStartDate}
                       onChange={handleChange}
                       className="w-full bg-darkNavy border border-cardBorder rounded-lg p-3 text-textPrimary focus:outline-none focus:border-primaryGreen transition-colors"
                     />
                   </div>
                   <div>
-                    <label className="block text-sm font-medium text-textSecondary mb-1">End Date (Optional)</label>
+                    <label htmlFor="maintenanceEndDate" className="block text-sm font-medium text-textSecondary mb-1">End Date (Optional)</label>
                     <input
                       type="date"
-                      name="maintenanceEndDate"
+                      id="maintenanceEndDate" name="maintenanceEndDate"
                       value={settings.maintenanceEndDate}
                       onChange={handleChange}
                       className="w-full bg-darkNavy border border-cardBorder rounded-lg p-3 text-textPrimary focus:outline-none focus:border-primaryGreen transition-colors"
@@ -215,7 +214,7 @@ export default function SettingsPage() {
           <button
             onClick={handleSave}
             disabled={isSaving}
-            className="flex items-center bg-primaryGreen text-darkNavy font-bold py-2 px-6 rounded-lg hover:bg-[#00d07e] transition-colors disabled:opacity-50"
+            className="flex items-center bg-primaryGreen text-darkNavy font-semibold py-3 px-6 rounded-lg hover:bg-emerald-300 transition-colors disabled:opacity-50"
           >
             <Save size={18} className="mr-2" />
             {isSaving ? 'Saving...' : 'Save Settings'}

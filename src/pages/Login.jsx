@@ -3,13 +3,14 @@ import { signInWithEmailAndPassword } from 'firebase/auth';
 import { auth, db } from '../firebase';
 import { useNavigate } from 'react-router-dom';
 import { doc, getDoc } from 'firebase/firestore';
-import { Shield } from 'lucide-react';
+import { Eye, EyeOff, ArrowRight } from 'lucide-react';
 
 export default function Login() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [visible, setVisible] = useState(false);
   const navigate = useNavigate();
 
   const handleLogin = async (e) => {
@@ -39,28 +40,26 @@ export default function Login() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-darkNavy p-4">
-      <div className="w-full max-w-md bg-darkNavySurface rounded-2xl p-8 border border-cardBorder shadow-2xl">
-        <div className="flex justify-center mb-6">
-          <div className="w-16 h-16 bg-primaryGreen/20 rounded-full flex items-center justify-center">
-            <Shield className="w-8 h-8 text-primaryGreen" />
-          </div>
+    <main className="login min-h-dvh grid place-items-center p-4">
+      <section className="w-full max-w-md bg-darkNavySurface rounded-2xl overflow-hidden border border-cardBorder shadow-2xl">
+        <div className="pitch p-7 sm:p-9">
+          <img src="/pitch.svg" width="48" alt="" className="mb-8"/>
+          <div className="eyebrow">Admin portal</div>
+          <h1 className="text-3xl font-bold mt-2">Lake Town Turf</h1>
         </div>
-        
-        <h2 className="text-2xl font-bold text-center text-textPrimary mb-2">Admin Portal</h2>
-        <p className="text-center text-textSecondary mb-8">Sign in with your admin credentials</p>
-        
+        <div className="p-6 sm:p-9">
+        <h2 className="text-xl font-semibold mb-6">Sign in to your account</h2>
         {error && (
-          <div className="mb-4 p-3 bg-dangerRed/10 border border-dangerRed/50 rounded-lg text-dangerRed text-sm">
+          <div role="alert" className="mb-4 p-3 bg-dangerRed/10 border border-dangerRed/50 rounded-lg text-dangerRed text-sm">
             {error}
           </div>
         )}
         
         <form onSubmit={handleLogin} className="space-y-4">
           <div>
-            <label className="block text-sm font-medium text-textSecondary mb-1">Email</label>
+            <label htmlFor="email" className="block text-sm font-medium text-textSecondary mb-1">Email</label>
             <input 
-              type="email" 
+              id="email" type="email" autoComplete="username"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               className="w-full bg-darkNavy border border-cardBorder rounded-lg px-4 py-2.5 text-textPrimary focus:outline-none focus:border-primaryGreen transition-colors"
@@ -70,15 +69,20 @@ export default function Login() {
           </div>
           
           <div>
-            <label className="block text-sm font-medium text-textSecondary mb-1">Password</label>
-            <input 
-              type="password" 
+            <label htmlFor="password" className="block text-sm font-medium text-textSecondary mb-1">Password</label>
+            <div className="relative">
+            <input
+              id="password" type={visible ? "text" : "password"} autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               className="w-full bg-darkNavy border border-cardBorder rounded-lg px-4 py-2.5 text-textPrimary focus:outline-none focus:border-primaryGreen transition-colors"
-              placeholder="••••••••"
+              placeholder="Enter your password"
               required
             />
+            <button type="button" className="absolute inset-y-0 right-0 px-4 text-textSecondary" aria-label={visible ? 'Hide password' : 'Show password'} onClick={() => setVisible(!visible)}>
+              {visible ? <EyeOff size={18}/> : <Eye size={18}/>}
+            </button>
+            </div>
           </div>
 
           <button
@@ -89,11 +93,12 @@ export default function Login() {
             {isLoading ? (
               <div className="w-5 h-5 border-2 border-darkNavy border-t-transparent rounded-full animate-spin"></div>
             ) : (
-              <span>Sign In</span>
+              <><span>Sign in</span><ArrowRight size={18}/></>
             )}
           </button>
         </form>
       </div>
-    </div>
+      </section>
+    </main>
   );
 }

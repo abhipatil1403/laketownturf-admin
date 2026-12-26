@@ -113,14 +113,14 @@ export default function UsersPage() {
 
   return (
     <div>
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8">
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 mb-8">
         <div>
-          <h2 className="text-2xl font-bold text-textPrimary">User Management</h2>
+          <h2 className="text-2xl font-bold text-textPrimary">Users</h2>
           <p className="text-textSecondary mt-1">Approve or reject turf registrations.</p>
         </div>
-        <div className="relative w-full md:w-64">
+        <div className="relative w-full xl:w-64">
           <input
-            type="text"
+            type="search" aria-label="Search users"
             placeholder="Search users..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
@@ -137,7 +137,7 @@ export default function UsersPage() {
             <tr className="bg-darkNavy/50 border-b border-cardBorder text-textSecondary text-sm uppercase tracking-wider">
               <th className="py-4 px-6 font-medium">Name</th>
               <th className="py-4 px-6 font-medium">Contact</th>
-              <th className="py-4 px-6 font-medium">Flat/Addr / Type</th>
+              <th className="py-4 px-6 font-medium">Residence</th>
               <th className="py-4 px-6 font-medium">Joined</th>
               <th className="py-4 px-6 font-medium">Status</th>
               <th className="py-4 px-6 font-medium text-right">Actions</th>
@@ -153,12 +153,12 @@ export default function UsersPage() {
                 const statusStr = (user.status || 'pending').toLowerCase();
                 return (
               <tr key={user.id} className="hover:bg-darkNavy/30 transition-colors">
-                <td className="py-4 px-6">
+                <td data-label="Name" className="py-4 px-6">
                   <div className="font-medium text-textPrimary">{user.name}</div>
                   <div className="text-sm text-textSecondary">{user.email}</div>
                 </td>
-                <td className="py-4 px-6 text-textSecondary">{user.phone}</td>
-                <td className="py-4 px-6">
+                <td data-label="Contact" className="py-4 px-6 text-textSecondary">{user.phone}</td>
+                <td data-label="Residence" className="py-4 px-6">
                   <div className="text-textPrimary">
                     {user.type === 'OUTSIDER' ? (user.address || 'No Address') : (user.flatNo || 'N/A')}
                   </div>
@@ -166,7 +166,7 @@ export default function UsersPage() {
                     {user.type}
                   </div>
                 </td>
-                <td className="py-4 px-6">
+                <td data-label="Joined" className="py-4 px-6">
                   <div className="text-sm text-textPrimary">
                     {user.createdAt ? format(new Date(user.createdAt), 'dd MMM yyyy') : '-'}
                   </div>
@@ -174,7 +174,7 @@ export default function UsersPage() {
                     {user.createdAt ? format(new Date(user.createdAt), 'hh:mm a') : ''}
                   </div>
                 </td>
-                <td className="py-4 px-6">
+                <td data-label="Status" className="py-4 px-6">
                   <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium uppercase ${
                     statusStr === 'active' 
                       ? 'bg-primaryGreen/10 text-primaryGreen border border-primaryGreen/20'
@@ -185,7 +185,7 @@ export default function UsersPage() {
                     {statusStr}
                   </span>
                 </td>
-                <td className="py-4 px-6 text-right">
+                <td data-label="Actions" className="py-4 px-6 text-right">
                   {statusStr === 'pending' && (
                     <div className="flex justify-end space-x-2">
                       <button
@@ -294,7 +294,7 @@ export default function UsersPage() {
                   handleUpdateStatus(revokingUserId, 'rejected', finalReason);
                   setRevokingUserId(null);
                 }}
-                className="px-4 py-2 bg-dangerRed text-white font-bold rounded hover:bg-opacity-90 transition-colors"
+                className="px-4 py-2 bg-dangerRed text-darkNavy font-bold rounded hover:bg-opacity-90 transition-colors"
               >
                 Revoke Access
               </button>

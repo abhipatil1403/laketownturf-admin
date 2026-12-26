@@ -6,15 +6,17 @@ export default {
   ],
   theme: {
     extend: {
+      borderRadius: {lg:'12px',xl:'18px','2xl':'24px'},
+      fontFamily: {sans:['Poppins','system-ui','sans-serif']},
       colors: {
-        darkNavy: '#0F172A',
-        darkNavySurface: '#1E293B',
-        primaryGreen: '#10B981',
-        cardBorder: '#334155',
-        amberCTA: '#F59E0B',
-        dangerRed: '#EF4444',
-        textPrimary: '#F8FAFC',
-        textSecondary: '#94A3B8'
+        darkNavy: '#091712',
+        darkNavySurface: '#10231D',
+        primaryGreen: '#75E9A4',
+        cardBorder: '#2B433A',
+        amberCTA: '#FFCA72',
+        dangerRed: '#FF9292',
+        textPrimary: '#F3FAF6',
+        textSecondary: '#A8BEB4'
       }
     },
   },

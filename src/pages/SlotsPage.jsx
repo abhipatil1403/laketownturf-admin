@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { collection, query, where, onSnapshot, getDocs, doc, setDoc, deleteDoc } from 'firebase/firestore';
+import { collection, query, where, onSnapshot, doc, setDoc, deleteDoc } from 'firebase/firestore';
 import { db } from '../firebase';
-import { Calendar, Clock, IndianRupee, AlertTriangle, CheckCircle, XCircle } from 'lucide-react';
-import { format, addDays, subDays, startOfDay, getDay } from 'date-fns';
+import { Clock, IndianRupee, AlertTriangle, CheckCircle, XCircle } from 'lucide-react';
+import { format, addDays, startOfDay, getDay } from 'date-fns';
 
 export default function SlotsPage() {
   const [selectedDate, setSelectedDate] = useState(startOfDay(new Date()));
@@ -18,7 +18,7 @@ export default function SlotsPage() {
       hour = hour % 12;
       hour = hour ? hour : 12; 
       return `${hour}:${m} ${ampm}`;
-    } catch (e) {
+    } catch {
       return time24;
     }
   };
@@ -146,7 +146,7 @@ export default function SlotsPage() {
         price: parseFloat(newPrice)
       }, { merge: true });
       
-      await fetchSlots(selectedDate);
+
     } catch (err) {
       console.error(err);
       setError("Failed to update price.");
@@ -156,7 +156,7 @@ export default function SlotsPage() {
   const handleResetPrice = async (slotId) => {
       try {
         await deleteDoc(doc(db, 'slots', slotId));
-        await fetchSlots(selectedDate);
+
       } catch (err) {
         console.error(err);
         setError("Failed to reset price.");
@@ -166,7 +166,7 @@ export default function SlotsPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-textPrimary">Slots Management</h1>
+        <h1 className="text-2xl font-bold text-textPrimary">Time slots</h1>
         <p className="text-textSecondary mt-1">View turf availability and override pricing.</p>
       </div>
 
@@ -177,36 +177,16 @@ export default function SlotsPage() {
         </div>
       )}
 
-      {/* Date Picker Controls */}
-      <div className="bg-darkNavySurface border border-cardBorder rounded-xl p-4 flex items-center justify-between">
-        <button 
-          onClick={() => {
-            const prev = subDays(selectedDate, 1);
-            if (prev >= startOfDay(new Date())) setSelectedDate(prev);
-          }}
-          disabled={selectedDate <= startOfDay(new Date())}
-          className="p-2 hover:bg-darkNavy rounded-lg text-textSecondary disabled:opacity-30 transition-colors"
-        >
-          Previous Day
-        </button>
-        
-        <div className="flex items-center space-x-3">
-          <Calendar className="text-primaryGreen" size={24} />
-          <h2 className="text-xl font-bold text-textPrimary">
-            {format(selectedDate, 'dd-MM-yyyy')}
-          </h2>
-        </div>
-        
-        <button 
-          onClick={() => {
-            const next = addDays(selectedDate, 1);
-            if (next <= addDays(startOfDay(new Date()), 6)) setSelectedDate(next);
-          }}
-          disabled={selectedDate >= addDays(startOfDay(new Date()), 6)}
-          className="p-2 hover:bg-darkNavy rounded-lg text-textSecondary disabled:opacity-30 transition-colors"
-        >
-          Next Day
-        </button>
+      <div className="week" role="group" aria-label="Select a date">
+        {Array.from({length: 7}, (_, i) => {
+          const date = addDays(startOfDay(new Date()), i);
+          return <button key={date.getTime()} aria-pressed={date.getTime() === selectedDate.getTime()}
+            aria-label={format(date,'EEEE, d MMMM')} onClick={() => setSelectedDate(date)}>
+            <span>{i === 0 ? 'Today' : format(date,'EEE')}</span>
+            <strong>{format(date,'dd')}</strong>
+            <span>{format(date,'MMM')}</span>
+          </button>;
+        })}
       </div>
 
       {/* Actions */}
@@ -236,7 +216,7 @@ export default function SlotsPage() {
           <p className="text-textSecondary mt-1">There are no slots scheduled for this day.</p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        <div className="slot-grid">
           {slots.map(slot => (
             <div 
               key={slot.slotId} 
@@ -247,7 +227,7 @@ export default function SlotsPage() {
               <div className={`p-4 border-b ${slot.isBooked ? 'border-cardBorder bg-darkNavy/30' : 'border-primaryGreen/10 bg-primaryGreen/5'}`}>
                 <div className="flex justify-between items-start">
                   <div>
-                    <h3 className="text-lg font-bold text-textPrimary">{formatTime12hr(slot.startTime)} - {formatTime12hr(slot.endTime)}</h3>
+                    <h3 className="text-base font-semibold text-textPrimary">{formatTime12hr(slot.startTime)} - {formatTime12hr(slot.endTime)}</h3>
                     <div className="flex items-center mt-1 text-sm text-textSecondary">
                       <IndianRupee size={14} className="mr-1" />
                       {slot.price}
@@ -270,7 +250,7 @@ export default function SlotsPage() {
                 {slot.isBooked ? (
                   <div className="text-sm">
                     <span className="text-textSecondary">Booked by UID: </span>
-                    <span className="text-textPrimary font-medium font-mono bg-darkNavy px-2 py-1 rounded text-xs">{slot.bookedBy}</span>
+                    <span className="text-textPrimary font-medium break-all font-mono bg-darkNavy px-2 py-1 rounded text-xs">{slot.bookedBy}</span>
                   </div>
                 ) : (
                   <div className="text-sm text-textSecondary">No booking yet</div>
@@ -281,6 +261,8 @@ export default function SlotsPage() {
                     <span className="text-xs text-textSecondary">Edit Price:</span>
                     <input 
                       type="number" 
+                      key={slot.price}
+                      aria-label={`Price for ${slot.startTime}`}
                       defaultValue={slot.price}
                       onBlur={(e) => {
                         if (e.target.value && parseFloat(e.target.value) !== slot.price) {

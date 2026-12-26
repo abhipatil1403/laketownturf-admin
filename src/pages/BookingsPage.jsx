@@ -1,9 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
-import { collection, query, onSnapshot, getDocs, doc, updateDoc, setDoc, deleteDoc, orderBy, getDoc } from 'firebase/firestore';
+import { collection, query, onSnapshot, doc, updateDoc, setDoc, deleteDoc, orderBy } from 'firebase/firestore';
 import { db } from '../firebase';
-import { Calendar, Search, AlertTriangle, IndianRupee, Users, CheckCircle, XCircle, CreditCard, Copy, Filter, Clock, Check, Download } from 'lucide-react';
-import { format, parseISO, isAfter, isBefore, startOfToday } from 'date-fns';
+import { Calendar, Search, AlertTriangle, IndianRupee, Users, CheckCircle, XCircle, CreditCard, Copy, Download } from 'lucide-react';
+import { format, parseISO, isBefore, startOfToday } from 'date-fns';
 
 export default function BookingsPage() {
   const location = useLocation();
@@ -35,7 +35,7 @@ export default function BookingsPage() {
       hour = hour % 12;
       hour = hour ? hour : 12; 
       return `${hour}:${m} ${ampm}`;
-    } catch (e) {
+    } catch {
       return time24;
     }
   };
@@ -109,7 +109,7 @@ export default function BookingsPage() {
         // Copy to a new auto-ID document to free up the "lock" document for the slot
         const cancelledRef = doc(collection(db, 'bookings'));
         if (booking) {
-          const { id, ...dataToSave } = booking;
+          const { id: _id, ...dataToSave } = booking;
           await setDoc(cancelledRef, {
             ...dataToSave,
             ...updateData
@@ -196,13 +196,13 @@ export default function BookingsPage() {
       filtered = filtered.filter(b => {
         try {
           return !isBefore(parseISO(b.date), today) && b.status !== 'pending_verification';
-        } catch(e) { return true; }
+        } catch { return true; }
       });
     } else if (filter === 'past') {
       filtered = filtered.filter(b => {
         try {
           return isBefore(parseISO(b.date), today) && b.status !== 'pending_verification';
-        } catch(e) { return false; }
+        } catch { return false; }
       });
     }
 
@@ -268,7 +268,7 @@ export default function BookingsPage() {
       )}
 
       {/* Controls */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
         <div className="flex flex-wrap bg-darkNavySurface border border-cardBorder rounded-lg p-1 gap-1">
           {(() => {
             const pendingCount = bookings.filter(b => b.status === 'pending_verification').length;
@@ -307,16 +307,16 @@ export default function BookingsPage() {
           <div className="relative">
             <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-textSecondary" size={18} />
             <input 
-              type="text" 
+              type="search" aria-label="Search bookings"
               placeholder="Search by name, flat, or date..." 
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full md:w-64 bg-darkNavySurface border border-cardBorder rounded-lg pl-10 pr-4 py-2.5 text-sm text-textPrimary focus:outline-none focus:border-primaryGreen transition-colors"
+              className="w-full xl:w-64 bg-darkNavySurface border border-cardBorder rounded-lg pl-10 pr-4 py-2.5 text-sm text-textPrimary focus:outline-none focus:border-primaryGreen transition-colors"
             />
           </div>
           
           <button 
-            onClick={exportToCSV}
+            aria-label="Export CSV" onClick={exportToCSV}
             className="flex items-center space-x-2 px-4 py-2.5 bg-darkNavySurface border border-cardBorder text-primaryGreen rounded-lg hover:bg-primaryGreen/10 transition-colors shadow-sm"
           >
             <Download size={18} />
@@ -342,7 +342,7 @@ export default function BookingsPage() {
             <tbody className="divide-y divide-cardBorder">
               {isLoading ? (
                 <tr>
-                  <td colSpan="5" className="py-20 text-center">
+                  <td colSpan="6" className="py-20 text-center">
                     <div className="flex justify-center">
                       <div className="w-8 h-8 border-4 border-primaryGreen border-t-transparent rounded-full animate-spin"></div>
                     </div>
@@ -350,7 +350,7 @@ export default function BookingsPage() {
                 </tr>
               ) : filteredBookings.length === 0 ? (
                 <tr>
-                  <td colSpan="5" className="py-16 text-center text-textSecondary">
+                  <td colSpan="6" className="py-16 text-center text-textSecondary">
                     <Calendar size={48} className="mx-auto text-textSecondary/50 mb-4" />
                     No bookings found matching your criteria.
                   </td>
@@ -363,11 +363,11 @@ export default function BookingsPage() {
                   return (
                     <React.Fragment key={booking.id}>
                       <tr className="hover:bg-darkNavy/30 transition-colors">
-                        <td className="py-4 px-6">
+                        <td data-label="Booked by" className="py-4 px-6">
                           <div className="font-medium text-textPrimary">{user?.name || 'Unknown User'}</div>
                           <div className="text-xs text-textSecondary mt-0.5">{user?.flatNo || '-'}</div>
                         </td>
-                        <td className="py-4 px-6">
+                        <td data-label="Slot" className="py-4 px-6">
                           <div className="font-medium text-textPrimary">
                             {format(parseISO(booking.date), 'dd-MM-yyyy')}
                           </div>
@@ -375,7 +375,7 @@ export default function BookingsPage() {
                             {formatTime12hr(booking.startTime)} - {formatTime12hr(booking.endTime)}
                           </div>
                         </td>
-                        <td className="py-4 px-6">
+                        <td data-label="Booked on" className="py-4 px-6">
                           <div className="text-textPrimary text-sm">
                             {booking.timestamp ? format(new Date(booking.timestamp), 'dd MMM yyyy') : '-'}
                           </div>
@@ -383,7 +383,7 @@ export default function BookingsPage() {
                             {booking.timestamp ? format(new Date(booking.timestamp), 'hh:mm a') : ''}
                           </div>
                         </td>
-                        <td className="py-4 px-6">
+                        <td data-label="Payment" className="py-4 px-6">
                           <div className="flex items-center text-textPrimary font-bold">
                             <IndianRupee size={14} className="mr-0.5" />
                             {booking.amount}
@@ -392,7 +392,7 @@ export default function BookingsPage() {
                             {booking.paymentStatus}
                           </span>
                         </td>
-                        <td className="py-4 px-6">
+                        <td data-label="Status" className="py-4 px-6">
                           <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium uppercase ${
                             booking.status === 'confirmed' 
                               ? 'bg-primaryGreen/10 text-primaryGreen border border-primaryGreen/20'
@@ -405,7 +405,7 @@ export default function BookingsPage() {
                             {booking.status === 'pending_verification' ? 'Pending' : booking.status}
                           </span>
                         </td>
-                        <td className="py-4 px-6 text-right">
+                        <td data-label="Actions" className="py-4 px-6 text-right">
                           <button
                             onClick={() => setExpandedBookingId(isExpanded ? null : booking.id)}
                             className="text-sm text-primaryGreen hover:underline font-medium transition-colors"
@@ -513,7 +513,7 @@ export default function BookingsPage() {
                                     setCancelReason(PREDEFINED_REASONS[0]);
                                     setCancelOtherReason('');
                                   }}
-                                  className="flex items-center px-4 py-2 bg-darkNavy border border-dangerRed text-dangerRed rounded hover:bg-dangerRed hover:text-white transition-colors"
+                                  className="flex items-center px-4 py-2 bg-darkNavy border border-dangerRed text-dangerRed rounded hover:bg-dangerRed hover:text-darkNavy transition-colors"
                                 >
                                   <XCircle size={16} className="mr-2" />
                                   Reject Booking
@@ -614,7 +614,7 @@ export default function BookingsPage() {
                     setCancellingBookingId(null);
                   }
                 }}
-                className="px-4 py-2 bg-dangerRed text-white font-bold rounded hover:bg-opacity-90 transition-colors"
+                className="px-4 py-2 bg-dangerRed text-darkNavy font-bold rounded hover:bg-opacity-90 transition-colors"
               >
                 Confirm Cancellation
               </button>
