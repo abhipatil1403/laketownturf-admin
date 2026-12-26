@@ -1,6 +1,6 @@
 const { schedule } = require('@netlify/functions');
 const { initializeApp, cert, getApps } = require('firebase-admin/app');
-const { getFirestore } = require('firebase-admin/firestore');
+const { FieldValue, getFirestore } = require('firebase-admin/firestore');
 const { getMessaging } = require('firebase-admin/messaging');
 
 // Initialize Firebase Admin SDK once
@@ -39,7 +39,6 @@ const handler = async (event) => {
     
     // Fetch all confirmed bookings for today and tomorrow
     const bookingsSnapshot = await db.collection('bookings')
-      .where('status', '==', 'CONFIRMED')
       .where('date', 'in', [todayStr, tomorrowStr])
       .get();
       
@@ -47,6 +46,7 @@ const handler = async (event) => {
     
     bookingsSnapshot.forEach(doc => {
       const booking = doc.data();
+      if (!['confirmed', 'CONFIRMED'].includes(booking.status)) return;
       
       const remindersSent = booking.remindersSent || {};
       
@@ -56,13 +56,21 @@ const handler = async (event) => {
         remindersSent.fifteenMin = true;
       }
 
-      // Parse slotId, e.g., 'slot_16_0' -> hour 16, min 0
-      const slotParts = booking.slotId.split('_');
-      if (slotParts.length < 3) return;
-      const hour = parseInt(slotParts[1], 10);
-      const min = parseInt(slotParts[2], 10);
+      // Current bookings store a local HH:mm startTime. Keep the old ID format
+      // as a fallback for records written by earlier app versions.
+      let timeMatch = /^(\d{1,2}):(\d{2})$/.exec(booking.startTime || '');
+      if (!timeMatch) timeMatch = /-(\d{1,2}):(\d{2})$/.exec(booking.slotId || '');
+      if (!timeMatch) {
+        const legacyParts = /(?:^|_)slot_(\d{1,2})_(\d{1,2})$/.exec(booking.slotId || '');
+        if (legacyParts) timeMatch = [legacyParts[0], legacyParts[1], legacyParts[2]];
+      }
+      if (!timeMatch) return;
+      const hour = Number(timeMatch[1]);
+      const min = Number(timeMatch[2]);
+      if (!Number.isInteger(hour) || hour < 0 || hour > 23 || !Number.isInteger(min) || min < 0 || min > 59) return;
       
       const [year, month, day] = booking.date.split('-').map(Number);
+      if (![year, month, day].every(Number.isInteger)) return;
       
       // Calculate UTC time of the slot start (assuming the slot time is in IST)
       const slotStartTimeUTC = new Date(Date.UTC(year, month - 1, day, hour - 5, min - 30));
@@ -98,25 +106,25 @@ const handler = async (event) => {
         promises.push((async () => {
           try {
             // Fetch user to get FCM token
-            const userDoc = await db.collection('users').doc(booking.uid).get();
-            if (userDoc.exists) {
-              const userData = userDoc.data();
-              if (userData.fcmToken) {
-                await messaging.send({
-                  token: userData.fcmToken,
-                  notification: { title, body },
-                  data: { link: "laketownturf://bookings" }
-                });
-                console.log(`[${reminderType}] sent to user ${booking.uid} for slot ${booking.slotId}`);
-              }
-            }
-            
-            // Mark this specific reminder as sent
+            const userRef = db.collection('users').doc(booking.uid);
+            const userDoc = await userRef.get();
+            const token = userDoc.exists ? userDoc.data().fcmToken : null;
+            if (!token) return;
+
+            await messaging.send({
+              token,
+              notification: { title, body },
+              data: { link: "laketownturf://bookings", kind: "booking_reminder" }
+            });
             await db.collection('bookings').doc(doc.id).update({
               [`remindersSent.${reminderType}`]: true
             });
-            
+            console.log(`[${reminderType}] sent to user ${booking.uid} for slot ${booking.slotId}`);
           } catch (e) {
+            if (e.code === 'messaging/registration-token-not-registered' ||
+                e.code === 'messaging/invalid-registration-token') {
+              await db.collection('users').doc(booking.uid).update({ fcmToken: FieldValue.delete() });
+            }
             console.error(`Failed to process ${reminderType} reminder for booking ${doc.id}:`, e);
           }
         })());
