@@ -1,0 +1,77 @@
+const crypto = require('crypto');
+const { authenticate, cashfreeRequest, cashfreeConfig, json } = require('./_cashfree');
+
+exports.handler = async (event) => {
+  if (event.httpMethod !== 'POST') return json(405, { error: 'Method not allowed' });
+  try {
+    const actor = await authenticate(event);
+    if (!actor) return json(401, { error: 'Sign in required' });
+    const body = JSON.parse(event.body || '{}');
+    const slotId = String(body.slotId || '');
+    const players = Array.isArray(body.players) ? body.players.slice(0, 20) : [];
+    const guests = Array.isArray(body.guests) ? body.guests.slice(0, 10) : [];
+    const safePlayers = players.map((player) => ({ name: String(player?.name || '').slice(0, 100), blockNo: String(player?.blockNo || '').slice(0, 30), flatNo: String(player?.flatNo || '').slice(0, 30) }));
+    const safeGuests = guests.map((guest) => ({ name: String(guest?.name || '').slice(0, 100), fee: 100 }));
+    if (!slotId || !/^[A-Za-z0-9_-]{3,100}$/.test(slotId)) return json(400, { error: 'Invalid slot' });
+
+    const { db } = actor;
+    const [userSnap, slotSnap, lockSnap, bookingSnap] = await Promise.all([
+      db.collection('users').doc(actor.uid).get(),
+      db.collection('slots').doc(slotId).get(),
+      db.collection('locks').doc(slotId).get(),
+      db.collection('bookings').doc(`booking_${slotId}`).get(),
+    ]);
+    if (!userSnap.exists || (userSnap.get('role') !== 'admin' && userSnap.get('status') !== 'active')) return json(403, { error: 'Active player account required' });
+    if (!slotSnap.exists) return json(404, { error: 'Slot not found' });
+    if (!lockSnap.exists || lockSnap.get('uid') !== actor.uid || Date.now() - (lockSnap.get('timestamp') || 0) > 15 * 60 * 1000) return json(409, { error: 'Slot reservation expired. Please select the slot again.' });
+    if (bookingSnap.exists && bookingSnap.get('status') !== 'cancelled') return json(409, { error: 'Slot is already booked' });
+    const slot = slotSnap.data();
+    const expectedAmount = Math.round((Number(slot.price) + guests.length * 100) * 100) / 100;
+    if (!Number.isFinite(expectedAmount) || expectedAmount <= 0 || Math.abs(Number(body.amount) - expectedAmount) > 0.009) return json(400, { error: 'Booking amount changed. Refresh and try again.' });
+    const existingOrders = await db.collection('cashfree_orders').where('slotId', '==', slotId).limit(20).get();
+    const existing = existingOrders.docs.find((doc) => doc.get('uid') === actor.uid && doc.get('status') === 'created' && Date.now() - (doc.get('createdAt') || 0) < 14 * 60 * 1000);
+    if (existing) {
+        return json(200, { order_id: existing.id, payment_session_id: existing.get('paymentSessionId') });
+    }
+
+    const customer = userSnap.data();
+    const phone = String(customer.phone || '').replace(/\D/g, '').slice(-10);
+    if (phone.length !== 10) return json(400, { error: 'Add a valid 10-digit phone number to your profile before paying.' });
+    const orderId = `ltt_${crypto.randomUUID().replaceAll('-', '')}`;
+    const cfOrder = await cashfreeRequest('/orders', {
+      method: 'POST',
+      headers: { 'x-idempotency-key': crypto.randomUUID(), 'x-request-id': crypto.randomUUID() },
+      body: JSON.stringify({
+        order_id: orderId,
+        order_amount: expectedAmount,
+        order_currency: 'INR',
+        order_expiry_time: new Date(Date.now() + 14 * 60 * 1000).toISOString(),
+        customer_details: {
+          customer_id: actor.uid.slice(0, 50),
+          customer_name: String(customer.name || 'Lake Town Turf member').slice(0, 100),
+          customer_email: String(customer.email || '').slice(0, 100),
+          customer_phone: phone,
+        },
+        order_note: `Turf booking ${slot.date} ${slot.startTime}`.slice(0, 200),
+        order_meta: { notify_url: `${process.env.URL || 'https://lake-town-turf-admin.netlify.app'}/.netlify/functions/cashfree-webhook` },
+      }),
+    });
+    if (!cfOrder.payment_session_id || cfOrder.order_id !== orderId) throw new Error('Cashfree did not return a usable payment session');
+    await db.collection('cashfree_orders').doc(orderId).create({
+      uid: actor.uid,
+      slotId,
+      slot: { slotId, date: slot.date, startTime: slot.startTime, endTime: slot.endTime },
+      players: safePlayers,
+      guests: safeGuests,
+      amount: expectedAmount,
+      paymentSessionId: cfOrder.payment_session_id,
+      cashfreeEnvironment: cashfreeConfig().env,
+      status: 'created',
+      createdAt: Date.now(),
+    });
+    return json(200, { order_id: orderId, payment_session_id: cfOrder.payment_session_id });
+  } catch (error) {
+    console.error('Cashfree order creation failed:', error.message);
+    return json(error.status || 500, { error: error.message || 'Could not create payment order' });
+  }
+};

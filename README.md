@@ -1,16 +1,27 @@
-# React + Vite
+# Lake Town Turf Admin
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+## Cashfree sandbox setup
 
-Currently, two official plugins are available:
+Android checkout is configured for Cashfree Sandbox. Add these values to the Netlify site's environment variables before deploying payment functions:
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+- `CASHFREE_CLIENT_ID`: Cashfree test App ID
+- `CASHFREE_CLIENT_SECRET`: Cashfree test Secret Key
+- `CASHFREE_ENV`: `sandbox`
+- `CASHFREE_WEBHOOK_SECRET`: webhook secret from the Cashfree sandbox webhook configuration
+- `FIREBASE_SERVICE_ACCOUNT`: the existing Firebase service-account JSON used by admin functions
 
-## React Compiler
+Register this URL in Cashfree sandbox for successful payment and refund status events:
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+`https://lake-town-turf-admin.netlify.app/.netlify/functions/cashfree-webhook`
 
-## Expanding the Oxlint configuration
+Keep the Cashfree secrets in Netlify only. Never put them in Android, the browser bundle, or source control. The app requests a payment session from the server. The server checks the Cashfree order and successful payment before creating a booking.
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and Oxlint's TypeScript related rules in your project.
+The receipt QR opens the server verifier at `/.netlify/functions/verify-receipt?token=…`. It checks a random receipt token against server-only records and shows the booking details stored by the system.
+
+## Deploy after adding the keys
+
+1. Build the admin site with `npm run build`.
+2. Deploy the Netlify site and functions.
+3. Deploy the Firestore rules from `firestore.rules`.
+4. Build and install the Android release APK.
+5. In Cashfree sandbox, run a successful payment, a failed/cancelled payment, and a refund. Scan the generated receipt QR and compare the date, slot, player, flat, and amount with the printed receipt.

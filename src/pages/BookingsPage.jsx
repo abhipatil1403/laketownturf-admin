@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { collection, query, onSnapshot, doc, updateDoc, setDoc, deleteDoc, orderBy } from 'firebase/firestore';
-import { db } from '../firebase';
+import { auth, db } from '../firebase';
 import { Calendar, Search, AlertTriangle, IndianRupee, Users, CheckCircle, XCircle, CreditCard, Copy, Download } from 'lucide-react';
 import { format, parseISO, isBefore, startOfToday } from 'date-fns';
 
@@ -85,8 +85,24 @@ export default function BookingsPage() {
       
       const booking = bookings.find(b => b.id === bookingId);
 
-      // Process Razorpay Refund if canceling
-      if (newStatus === 'cancelled' && booking?.razorpayPaymentId) {
+      // Request the Cashfree refund through the admin-authenticated server endpoint.
+      if (newStatus === 'cancelled' && booking?.cashfreeOrderId) {
+        try {
+          const idToken = await auth.currentUser?.getIdToken();
+          const res = await fetch('/.netlify/functions/refund-cashfree-payment', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
+            body: JSON.stringify({ order_id: booking.cashfreeOrderId }),
+          });
+          if (!res.ok) throw new Error(`Refund API returned ${res.status}`);
+          const refund = await res.json();
+          updateData.paymentStatus = String(refund.refund_status).toUpperCase() === 'SUCCESS' ? 'refunded' : 'refund_pending';
+        } catch (err) {
+          console.error('Cashfree refund failed', err);
+          alert('Could not request the Cashfree refund. Check the Cashfree dashboard before refunding manually.');
+          updateData.paymentStatus = 'refund_failed';
+        }
+      } else if (newStatus === 'cancelled' && booking?.razorpayPaymentId) {
         try {
           const res = await fetch('/.netlify/functions/refund-razorpay-payment', {
             method: 'POST',
@@ -175,8 +191,8 @@ export default function BookingsPage() {
         const user = usersMap[b.uid];
         const name = user?.name?.toLowerCase() || '';
         const flat = user?.flatNo?.toLowerCase() || '';
-        const paymentId = b.razorpayPaymentId?.toLowerCase() || '';
-        const orderId = b.razorpayOrderId?.toLowerCase() || '';
+        const paymentId = (b.cashfreePaymentId || b.razorpayPaymentId || '').toLowerCase();
+        const orderId = (b.cashfreeOrderId || b.razorpayOrderId || '').toLowerCase();
         const amountStr = b.amount?.toString() || '';
         
         return name.includes(lowerQuery) || 
@@ -238,7 +254,7 @@ export default function BookingsPage() {
         b.slotId,
         b.amount || 0,
         b.status,
-        b.razorpayPaymentId || 'N/A'
+        b.cashfreePaymentId || b.razorpayPaymentId || 'N/A'
       ];
       csvRows.push(row.join(','));
     });
@@ -458,18 +474,18 @@ export default function BookingsPage() {
                             </div>
                             
                             {/* Payment Transaction Details */}
-                            {booking.razorpayPaymentId && (
+                            {(booking.cashfreePaymentId || booking.razorpayPaymentId) && (
                               <div className="mt-6 pt-6 border-t border-cardBorder">
                                 <h4 className="flex items-center text-sm font-bold text-textPrimary mb-4 uppercase tracking-wider">
-                                  <CreditCard size={16} className="mr-2" /> Razorpay Transaction Details
+                                  <CreditCard size={16} className="mr-2" /> {booking.cashfreePaymentId ? 'Cashfree Transaction Details' : 'Razorpay Transaction Details'}
                                 </h4>
                                 <div className="bg-darkNavySurface p-4 rounded-lg border border-cardBorder grid grid-cols-1 md:grid-cols-2 gap-4">
                                   <div>
                                     <p className="text-xs text-textSecondary uppercase tracking-wide mb-1">Payment ID</p>
                                     <div className="flex items-center">
-                                      <p className="font-mono text-sm text-textPrimary">{booking.razorpayPaymentId}</p>
+                                      <p className="font-mono text-sm text-textPrimary">{booking.cashfreePaymentId || booking.razorpayPaymentId}</p>
                                       <button 
-                                        onClick={() => navigator.clipboard.writeText(booking.razorpayPaymentId)}
+                                        onClick={() => navigator.clipboard.writeText(booking.cashfreePaymentId || booking.razorpayPaymentId)}
                                         className="ml-2 text-textSecondary hover:text-primaryGreen transition-colors"
                                         title="Copy to clipboard"
                                       >
@@ -480,9 +496,9 @@ export default function BookingsPage() {
                                   <div>
                                     <p className="text-xs text-textSecondary uppercase tracking-wide mb-1">Order ID</p>
                                     <div className="flex items-center">
-                                      <p className="font-mono text-sm text-textPrimary">{booking.razorpayOrderId}</p>
+                                      <p className="font-mono text-sm text-textPrimary">{booking.cashfreeOrderId || booking.razorpayOrderId}</p>
                                       <button 
-                                        onClick={() => navigator.clipboard.writeText(booking.razorpayOrderId)}
+                                        onClick={() => navigator.clipboard.writeText(booking.cashfreeOrderId || booking.razorpayOrderId)}
                                         className="ml-2 text-textSecondary hover:text-primaryGreen transition-colors"
                                         title="Copy to clipboard"
                                       >

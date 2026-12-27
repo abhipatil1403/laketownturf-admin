@@ -70,17 +70,9 @@ service cloud.firestore {
     // - Player submissions must await approval before a stamped receipt is available.
     // - Users can update their own booking ONLY to change status to CANCELLED
     match /bookings/{bookingId} {
-      function pendingSubmission() {
-        let booking = request.resource.data;
-        return canPlay() && booking.uid == request.auth.uid
-          && booking.bookingId == bookingId
-          && bookingId == 'booking_' + booking.slotId
-          && booking.status == 'pending_verification'
-          && booking.amount is number && booking.amount > 0
-          && booking.date is string;
-      }
       allow read: if canPlay();
-      allow create: if isAdmin() || pendingSubmission();
+      // Only the trusted server can create a booking after checking Cashfree.
+      allow create: if isAdmin();
 
       allow update: if isAdmin();
 
@@ -89,9 +81,6 @@ service cloud.firestore {
         && request.auth.uid == resource.data.uid
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'paymentStatus'])
         && request.resource.data.status == 'cancelled';
-
-      // Allow users to book (overwrite) a slot that was previously cancelled
-      allow update: if resource.data.status == 'cancelled' && pendingSubmission();
 
       allow delete: if isAdmin();
     }
@@ -119,6 +108,17 @@ service cloud.firestore {
         && request.resource.data.status == 'new'
         && request.resource.data.createdAt == request.time;
       allow read, update, delete: if isAdmin();
+    }
+
+    // Cashfree order details and receipt-token hashes are server-owned. The
+    // Admin SDK creates them after payment confirmation; mobile clients cannot
+    // read or forge these records.
+    match /cashfree_orders/{orderId} {
+      allow read, write: if false;
+    }
+
+    match /receipt_verifications/{tokenHash} {
+      allow read, write: if false;
     }
 
     // Waitlists Collection
