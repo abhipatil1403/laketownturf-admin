@@ -1,3 +1,4 @@
+const { dateLabel, timeLabel } = require('./_notificationText.cjs');
 const { schedule } = require('@netlify/functions');
 const { initializeApp, cert, getApps } = require('firebase-admin/app');
 const { FieldValue, getFirestore } = require('firebase-admin/firestore');
@@ -79,30 +80,20 @@ const handler = async (event) => {
       const timeDiffMins = timeDiffMs / 60000;
       
       let reminderType = null;
-      let title = '';
-      let body = '';
-      
-      const formattedHour = hour > 12 ? hour - 12 : (hour === 0 ? 12 : hour);
-      const formattedMin = min === 0 ? '00' : min;
-      const amPm = hour >= 12 ? 'PM' : 'AM';
-      const timeString = `${formattedHour}:${formattedMin} ${amPm}`;
-
       // Check which time window we are in
       if (timeDiffMins > 0 && timeDiffMins <= 15 && !remindersSent.fifteenMin) {
         reminderType = 'fifteenMin';
-        title = 'Match Starts Soon! ⚽🏃‍♂️';
-        body = `Get ready! Your turf slot starts in ${Math.round(timeDiffMins)} minutes!`;
       } else if (timeDiffMins > 15 && timeDiffMins <= 30 && !remindersSent.thirtyMin) {
         reminderType = 'thirtyMin';
-        title = 'Turf Slot in 30 Mins ⏰';
-        body = `Time to lace up! Your match starts in ${Math.round(timeDiffMins)} minutes.`;
       } else if (timeDiffMins > 1400 && timeDiffMins <= 1440 && !remindersSent.twentyFourHour) {
         reminderType = 'twentyFourHour';
-        title = 'Tomorrow\'s Turf Booking 📅';
-        body = `Just a heads-up! Your slot is booked for tomorrow at ${timeString}.`;
       }
 
       if (reminderType) {
+        const showReceipt = timeDiffMins <= 30 && !!booking.cashfreeOrderId;
+        const title = timeDiffMins <= 30 ? 'Your match starts soon' : 'Upcoming match';
+        const body = dateLabel(booking.date)+' · '+timeLabel(hour+':'+min)+' IST. ' +
+          (showReceipt ? 'Tap to view your receipt.' : 'Tap to view your booking.');
         promises.push((async () => {
           try {
             // Fetch user to get FCM token
@@ -113,8 +104,8 @@ const handler = async (event) => {
 
             await messaging.send({
               token,
-              notification: { title, body: timeDiffMins <= 30 && booking.cashfreeOrderId ? body + ' Tap to have your receipt ready.' : body },
-              data: { link: 'laketownturf://bookings?bookingId=' + encodeURIComponent((timeDiffMins <= 30 && booking.cashfreeOrderId ? 'receipt:' : '') + doc.id), kind: "booking_reminder" }
+              notification: { title, body },
+              data: { link: 'laketownturf://bookings?bookingId=' + encodeURIComponent((showReceipt ? 'receipt:' : '') + doc.id), kind: "booking_reminder" }
             });
             await db.collection('bookings').doc(doc.id).update({
               [`remindersSent.${reminderType}`]: true

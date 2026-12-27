@@ -1,3 +1,4 @@
+const { dateLabel, timeLabel, countLabel } = require('./_notificationText.cjs');
 const { schedule } = require('@netlify/functions');
 const { initializeApp, cert, getApps } = require('firebase-admin/app');
 const { FieldValue, Timestamp, getFirestore } = require('firebase-admin/firestore');
@@ -184,7 +185,7 @@ async function processProfileReminders(db, messaging, nowMs) {
       token: target.fcmToken,
       notification: {
         title: 'Your Lake Town Turf profile is waiting',
-        body: 'Finish your player details to request approval and start booking turf time.',
+        body: 'Complete Player Details to request office approval.',
       },
       data: { link: 'laketownturf://complete_profile', kind: 'profile_reminder' },
     });
@@ -272,8 +273,8 @@ async function processPlayerEngagement(db, messaging, now) {
       if (badgeEventRefs.length > 0) {
         const names = badgeEventRefs.map(({ badge }) => badge.title);
         const title = names.length === 1 ? 'New badge unlocked!' : `${names.length} new badges unlocked!`;
-        const body = names.length === 1 ? `You earned ${names[0]}. See it in your player profile.`
-          : `${names.slice(0, 2).join(' and ')}${names.length > 2 ? `, plus ${names.length - 2} more` : ''}. See your badges in the player profile.`;
+        const body = names.length === 1 ? `You earned ${names[0]}. See it in My Activity.`
+          : `${names.slice(0, 2).join(' and ')}${names.length > 2 ? `, plus ${names.length - 2} more` : ''}. See your badges in My Activity.`;
         await sendClaimed(db, messaging, badgeEventRefs.map(({ ref }) => ref), {
           token: user.fcmToken,
           notification: { title, body },
@@ -301,14 +302,14 @@ async function processPlayerEngagement(db, messaging, now) {
         }
         const before = earnedBadges(counted.filter(b=>b.date<month+'-01'),Date.parse(month+'-01')-IST_OFFSET_MS-1);
         const after = earnedBadges(counted.filter(b=>b.date<first),Date.parse(first)-IST_OFFSET_MS-1);
-        if (played.length) await send('recap',month,'Your turf month • '+month,
-          played.length+' matches · Best streak of '+best+' weeks · '+(after.earned.length-before.earned.length)+' badges earned','analytics');
+        if (played.length) await send('recap',month,dateLabel(month+'-01', true)+' recap',
+          countLabel(played.length,'match','matches')+' · Best streak of '+countLabel(best,'week')+' · '+countLabel(after.earned.length-before.earned.length,'badge')+' earned.','analytics');
       }
       if (local.hour === 17 && idle >= 14 && !counted.some(b=>b.date>=today))
         await send('comeback',last,'Ready for another match?', 'See what’s open at Lake Town Turf this week.','home');
       const next = BADGE_MILESTONES.find(([n])=>n===counted.length+1);
       if (local.hour===18 && next && idle<=7)
-        await send('near_badge',next[1],'One booking away from '+next[2],'View your badge progress and plan your next match.','analytics');
+        await send('near_badge',next[1],'One booking away from '+next[2],'See your badge progress in My Activity.','analytics');
       const frequencies = new Map();
       for (const b of counted.filter(b=>b.date<today)) {
         const key = new Date(b.date).getUTCDay()+'_'+b.startTime;
@@ -319,7 +320,7 @@ async function processPlayerEngagement(db, messaging, now) {
         favorite[0]===new Date(b.date).getUTCDay()+'_'+b.startTime && !counted.some(c=>c.date===b.date));
       if (match) {
         const daily=await claimEvent(db,'opening_day_'+uid+'_'+today);
-        if (daily) await send('opening',match.slotId,'Your usual time opened up',match.date+' at '+match.startTime+' IST. Tap to check availability.',
+        if (daily) await send('opening',match.slotId,'Your usual time opened up',dateLabel(match.date)+' at '+timeLabel(match.startTime)+' IST. Tap to check availability.',
           'home?date='+match.date+'&slotId='+encodeURIComponent(match.slotId));
       }
     }

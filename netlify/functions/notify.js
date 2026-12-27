@@ -48,7 +48,7 @@ exports.handler = async (event) => {
     if (tokens && tokens.length > 0) {
       const message = {
         notification: {
-          title: title || 'Notification',
+          title: title || 'Lake Town Turf',
           body: body || '',
         },
         tokens: tokens,
@@ -65,7 +65,7 @@ exports.handler = async (event) => {
     } else {
       const message = {
         notification: {
-          title: title || 'Notification',
+          title: title || 'Lake Town Turf',
           body: body || '',
         },
         token: token,

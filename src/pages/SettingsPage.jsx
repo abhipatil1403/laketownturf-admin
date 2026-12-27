@@ -85,10 +85,10 @@ export default function SettingsPage() {
         });
 
         if (tokens.length > 0) {
-          const title = settings.maintenanceMode ? 'Maintenance Mode Active' : 'Maintenance Mode Disabled';
+          const title = settings.maintenanceMode ? 'Turf maintenance update' : 'Turf maintenance ended';
           const body = settings.maintenanceMode 
               ? (settings.maintenanceMessage || 'Turf bookings are temporarily paused. Open the app for details.') 
-              : 'Turf bookings are now open again!';
+              : 'Check Home for available slots.';
               
           // Send in chunks of 500
           for (let i = 0; i < tokens.length; i += 500) {
@@ -96,7 +96,7 @@ export default function SettingsPage() {
              fetch('/.netlify/functions/notify', {
                method: 'POST',
                headers: { 'Content-Type': 'application/json' },
-               body: JSON.stringify({ tokens: chunk, title, body })
+               body: JSON.stringify({ tokens: chunk, title, body, data: { link: 'laketownturf://home' } })
              }).catch(console.error);
           }
         }

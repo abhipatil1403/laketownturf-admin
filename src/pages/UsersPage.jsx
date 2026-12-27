@@ -52,10 +52,10 @@ export default function UsersPage() {
       // Send Push Notification
       const user = users.find(u => u.id === userId);
       if (user && user.fcmToken) {
-        const title = newStatus === 'active' ? 'Account Approved!' : 'Access Revoked';
+        const title = newStatus === 'active' ? 'Account approved' : 'Access revoked';
         let body = newStatus === 'active' 
           ? 'Your Lake Town Turf account has been approved. You can now book slots!'
-          : 'Your account access has been revoked/rejected.';
+          : 'Contact the society office about your account access.';
         
         if (reason && newStatus === 'rejected') {
           body += ` Reason: ${reason}`;
@@ -64,7 +64,7 @@ export default function UsersPage() {
         fetch('/.netlify/functions/notify', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ token: user.fcmToken, title, body, data: { link: 'laketownturf://profile' } })
+          body: JSON.stringify({ token: user.fcmToken, title, body, data: { link: newStatus === 'active' ? 'laketownturf://home' : 'laketownturf://profile' } })
         }).catch(err => console.error('Notification error:', err));
       }
     } catch (error) {

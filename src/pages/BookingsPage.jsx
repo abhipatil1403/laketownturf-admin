@@ -143,15 +143,15 @@ export default function BookingsPage() {
       if (booking) {
         const user = usersMap[booking.uid];
         if (user && user.fcmToken) {
-          let title = 'Booking Update';
+          let title = 'Booking update';
           let body = 'Your booking status has been updated.';
           
           if (newStatus === 'confirmed') {
-            title = 'Booking Confirmed!';
-            body = `Your turf booking on ${format(parseISO(booking.date), 'dd-MM-yyyy')} has been confirmed.`;
+            title = 'Booking confirmed';
+            body = `Your turf booking on ${format(parseISO(booking.date), 'd MMM yyyy')} at ${formatTime12hr(booking.startTime)} IST is confirmed. Tap to view your ${booking.cashfreeOrderId ? 'receipt' : 'booking'}.`;
           } else if (newStatus === 'cancelled') {
-            title = 'Booking Cancelled';
-            body = `Your turf booking on ${format(parseISO(booking.date), 'dd-MM-yyyy')} was cancelled by the admin.`;
+            title = 'Booking cancelled';
+            body = `Your turf booking on ${format(parseISO(booking.date), 'd MMM yyyy')} at ${formatTime12hr(booking.startTime)} IST was cancelled by the office.`;
             if (reason) {
               body += ` Reason: ${reason}`;
             }
