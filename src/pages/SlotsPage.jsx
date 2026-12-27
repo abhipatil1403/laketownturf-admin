@@ -1,3 +1,4 @@
+import defaults from '../defaultSchedule.json';
 import React, { useState, useEffect } from 'react';
 import { collection, query, where, onSnapshot, doc, setDoc, deleteDoc } from 'firebase/firestore';
 import { db } from '../firebase';
@@ -6,8 +7,10 @@ import { format, addDays, startOfDay, getDay } from 'date-fns';
 
 export default function SlotsPage() {
   const [selectedDate, setSelectedDate] = useState(startOfDay(new Date()));
+  const [schedule,setSchedule] = useState(defaults);
   const [closedDays, setClosedDays] = useState([1]);
   useEffect(() => onSnapshot(doc(db,'settings','general'), snap => {
+    setSchedule(snap.data()?.schedule ?? defaults);
     setClosedDays(snap.data()?.closedDays ?? [1]);
   }), []);
   const [slots, setSlots] = useState([]);
@@ -35,61 +38,19 @@ export default function SlotsPage() {
     const dateStr = format(selectedDate, 'yyyy-MM-dd');
     const dayOfWeek = getDay(selectedDate);
     
-    // 1. Generate Virtual Slots
-    let virtualSlots = [];
-    const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
-
-    if (closedDays.includes(dayOfWeek)) {
-      // Weekly closure
-    } else if (!isWeekend) {
-      // Open weekdays: 7-8 PM (19:00 - 20:00), 200 Rs
-      virtualSlots.push({
-        slotId: `${dateStr}-19:00`,
-        date: dateStr,
-        startTime: "19:00",
-        endTime: "20:00",
-        price: 200,
-        isBooked: false,
-        bookedBy: null
-      });
-    } else {
-      // Saturday and Sunday: Morning (7-11 AM), Evening (4-8 PM), 300 Rs
-      const morningHours = [7, 8, 9, 10];
-      morningHours.forEach(h => {
-        const sTime = `${h.toString().padStart(2, '0')}:00`;
-        virtualSlots.push({
-          slotId: `${dateStr}-${sTime}`,
-          date: dateStr,
-          startTime: sTime,
-          endTime: `${(h + 1).toString().padStart(2, '0')}:00`,
-          price: 300,
-          isBooked: false,
-          bookedBy: null
-        });
-      });
-
-      const eveningHours = [16, 17, 18, 19];
-      eveningHours.forEach(h => {
-        const sTime = `${h.toString().padStart(2, '0')}:00`;
-        virtualSlots.push({
-          slotId: `${dateStr}-${sTime}`,
-          date: dateStr,
-          startTime: sTime,
-          endTime: `${(h + 1).toString().padStart(2, '0')}:00`,
-          price: 300,
-          isBooked: false,
-          bookedBy: null
-        });
-      });
-    }
+    const price = [0,6].includes(dayOfWeek) ? schedule.weekendPrice : schedule.weekdayPrice;
+    const virtualSlots = closedDays.includes(dayOfWeek) ? [] : schedule.days[dayOfWeek].map(({start,end}) => ({
+      slotId: dateStr+'-'+start, date: dateStr, startTime:start, endTime:end, price
+    }));
 
     let currentOverrides = {};
     let currentBookings = {};
 
     const updateFinalSlots = () => {
       const finalSlots = virtualSlots.map(vSlot => {
-        const override = currentOverrides[vSlot.slotId];
-        const booking = currentBookings[vSlot.slotId];
+        const custom = currentOverrides[vSlot.slotId];
+        const override = custom?.endTime === vSlot.endTime ? custom : null;
+        const booking = currentBookings[vSlot.slotId] ?? Object.values(currentBookings).find(b=>b.startTime<vSlot.endTime && b.endTime>vSlot.startTime);
         
         return {
           ...vSlot,
@@ -136,9 +97,13 @@ export default function SlotsPage() {
       unsubOverrides();
       unsubBookings();
     };
-  }, [selectedDate, closedDays]);
+  }, [selectedDate, closedDays, schedule]);
 
   const handleUpdatePrice = async (slot, newPrice) => {
+    if (!/^\d+(\.\d{1,2})?$/.test(newPrice) || Number(newPrice)<=0 || Number(newPrice)>10000000) {
+      setError('Enter a positive price with up to two decimal places.');
+      return;
+    }
     try {
       // Save an override document to Firestore
       const docRef = doc(db, 'slots', slot.slotId);
@@ -200,9 +165,7 @@ export default function SlotsPage() {
              <span className="text-amberCTA text-sm font-medium flex items-center"><AlertTriangle size={16} className="mr-2"/> Turf is closed on {format(selectedDate, 'EEEE')}</span>
           ) : (
              <span className="text-textSecondary text-sm">
-               {getDay(selectedDate) === 0 || getDay(selectedDate) === 6 
-                  ? "Weekend Schedule: Morning 7-11 AM, Evening 4-8 PM (₹300)" 
-                  : "Weekday Schedule: Evening 7-8 PM (₹200)"}
+               {format(selectedDate,'EEEE')} · {slots.length} slots · Default ₹{[0,6].includes(getDay(selectedDate)) ? schedule.weekendPrice : schedule.weekdayPrice}
              </span>
           )}
         </div>

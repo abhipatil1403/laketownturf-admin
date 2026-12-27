@@ -1,3 +1,4 @@
+const { scheduledSlot } = require('./_schedule');
 const crypto = require('crypto');
 const { authenticate, cashfreeRequest, cashfreeConfig, json } = require('./_cashfree');
 
@@ -12,7 +13,7 @@ exports.handler = async (event) => {
     const guests = Array.isArray(body.guests) ? body.guests.slice(0, 10) : [];
     const safePlayers = players.map((player) => ({ name: String(player?.name || '').slice(0, 100), blockNo: String(player?.blockNo || '').slice(0, 30), flatNo: String(player?.flatNo || '').slice(0, 30) }));
     if (body.guests?.length > 10) return json(400, {error:'Maximum 10 guest passes.'});
-    if (!/^\d{4}-\d{2}-\d{2}-\d{2}:00$/.test(slotId)) return json(400, { error: 'Invalid slot' });
+    if (!/^\d{4}-\d{2}-\d{2}-\d{2}:\d{2}$/.test(slotId)) return json(400, { error: 'Invalid slot' });
 
     const { db } = actor;
     const [userSnap, slotSnap, lockSnap, bookingSnap, settingsSnap] = await Promise.all([
@@ -25,14 +26,16 @@ exports.handler = async (event) => {
     if (!userSnap.exists || (userSnap.get('role') !== 'admin' && userSnap.get('status') !== 'active')) return json(403, { error: 'Active player account required' });
     const date = slotId.slice(0,10), startTime = slotId.slice(11);
     const start = new Date(date+'T'+startTime+':00+05:30');
-    const day = new Date(date).getUTCDay(), hour = Number(startTime.slice(0,2));
-    const weekend = day === 0 || day === 6;
-    if (!(start.getTime() > Date.now()) || new Date(date).toISOString().slice(0,10) !== date ||
-        (settingsSnap.data()?.closedDays ?? [1]).includes(day) || !(weekend ? [7,8,9,10,16,17,18,19] : [19]).includes(hour))
-      return json(400,{error:'Outside the turf timetable'});
+    const slot = scheduledSlot(settingsSnap.data(), date, startTime);
+    if (!(start.getTime() > Date.now()) || new Date(date).toISOString().slice(0,10) !== date || !slot ||
+        (body.endTime ?? (settingsSnap.data()?.schedule ? '' : slot.endTime)) !== slot.endTime)
+      return json(409,{error:'Slot times changed. Refresh the app and select an available slot.'});
+    if (slotSnap.data()?.endTime === slot.endTime) slot.price = slotSnap.get('price') ?? slot.price;
+    const booked = await db.collection('bookings').where('date','==',date).get();
+    if (booked.docs.some(d => d.get('status') !== 'cancelled' && d.get('startTime') < slot.endTime && d.get('endTime') > startTime))
+      return json(409,{error:'This time overlaps another booking.'});
     if (!lockSnap.exists || lockSnap.get('uid') !== actor.uid || Date.now() - (lockSnap.get('timestamp') || 0) > 18 * 60 * 1000) return json(409, { error: 'Slot reservation expired. Please select the slot again.' });
     if (bookingSnap.exists && bookingSnap.get('status') !== 'cancelled') return json(409, { error: 'Slot is already booked' });
-    const slot = {date,startTime,endTime:String(hour+1).padStart(2,'0')+':00',price:slotSnap.data()?.price ?? (weekend ? 300 : 200)};
     const {gatewayPercent = 1.95, gstPercent = 18, guestPass = 100} = settingsSnap.data()?.pricing ?? {};
     const valid = (n,max) => Number.isFinite(n) && n >= 0 && n <= max && /^\d+(\.\d{1,2})?$/.test(String(n));
     if (!valid(gatewayPercent,100) || !valid(gstPercent,100) || !valid(guestPass,100000) || !valid(slot.price,10000000))
@@ -52,10 +55,17 @@ exports.handler = async (event) => {
     const expectedAmount = Number(gross) / 100;
     const pricing = {gatewayPercent,gstPercent,guestPass,base:base/100,passes:passes/100,fee:fee/100,tax:(charge-fee)/100};
     if (expectedAmount <= 0 || body.amount !== expectedAmount) return json(400, { error: 'Booking amount changed. Refresh and try again.' });
-    const existingOrders = await db.collection('cashfree_orders').where('slotId', '==', slotId).limit(20).get();
-    const existing = existingOrders.docs.find((doc) => doc.get('uid') === actor.uid && doc.get('status') === 'created' && Date.now() - (doc.get('createdAt') || 0) < 16 * 60 * 1000);
+    // A schedule edit can change the start time (and therefore the lock ID)
+    // while a player still has an active payment session for the old interval.
+    const orders = await db.collection('cashfree_orders').where('slot.date', '==', date).get();
+    const active = orders.docs.filter(d => d.get('status') === 'created' &&
+      Date.now() - d.get('createdAt') < 16 * 60 * 1000 &&
+      d.get('slot.startTime') < slot.endTime && d.get('slot.endTime') > startTime);
+    if (active.some(d => d.get('slotId') !== slotId))
+      return json(409,{error:'Another checkout is in progress for this time. Please try again later.'});
+    const existing = active.find(d => d.get('uid') === actor.uid);
     if (existing) {
-        if (Object.keys(pricing).some(key => existing.get('pricing')?.[key] !== pricing[key]) || existing.get('amount') !== expectedAmount || JSON.stringify(existing.get('guests').map(g=>g.name)) !== JSON.stringify(safeGuests.map(g=>g.name)) || existing.get('cashfreeEnvironment') !== cashfreeConfig().env)
+        if (existing.get('slot.endTime') !== slot.endTime || Object.keys(pricing).some(key => existing.get('pricing')?.[key] !== pricing[key]) || existing.get('amount') !== expectedAmount || JSON.stringify(existing.get('guests').map(g=>g.name)) !== JSON.stringify(safeGuests.map(g=>g.name)) || existing.get('cashfreeEnvironment') !== cashfreeConfig().env)
           return json(409,{error:'An earlier checkout is still active. Wait for it to expire.'});
         return json(200, { order_id: existing.id, payment_session_id: existing.get('paymentSessionId') });
     }

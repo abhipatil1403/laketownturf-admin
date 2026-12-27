@@ -27,8 +27,8 @@ exports.handler = async (event) => {
 
     const db = getFirestore();
     const messaging = getMessaging();
-    const closedDays = (await db.doc('settings/general').get()).data()?.closedDays ?? [1];
-    if (closedDays.includes(new Date(date).getUTCDay())) return {statusCode:200,headers,body:'Closed day'};
+    const settings = (await db.doc('settings/general').get()).data();
+    if (!endTime || require('./_schedule').scheduledSlot(settings,date,startTime)?.endTime !== endTime) return {statusCode:200,headers,body:'Closed day'};
     const waitlistRef = db.collection('waitlists').doc(slotId);
     const waitlistSnap = await waitlistRef.get();
 
