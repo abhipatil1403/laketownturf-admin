@@ -14,4 +14,9 @@ function scheduledSlot(settings, date, startTime) {
       ranges.some(r => r !== entry && r.start < entry.end && r.end > entry.start)) return null;
   return {date, startTime, endTime:entry.end, price:[0,6].includes(day) ? schedule.weekendPrice : schedule.weekdayPrice};
 }
-module.exports = {scheduledSlot};
+function windows(settings,date) {
+  const day = new Date(date).getUTCDay();
+  const rows = settings?.dateOverrides?.[date]?.slots ?? (settings?.schedule ?? defaults).days?.[day] ?? [];
+  return rows.map(r => scheduledSlot(settings,date,r.start)).filter(Boolean);
+}
+module.exports = {scheduledSlot, windows};

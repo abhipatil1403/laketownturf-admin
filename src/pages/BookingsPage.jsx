@@ -79,6 +79,7 @@ export default function BookingsPage() {
   const updateBookingStatus = async (bookingId, newStatus, reason = null) => {
     try {
       const updateData = { status: newStatus };
+      if (newStatus === 'cancelled') updateData.cancelledByOffice = true;
       if (reason) {
         updateData.cancellationReason = reason;
       }

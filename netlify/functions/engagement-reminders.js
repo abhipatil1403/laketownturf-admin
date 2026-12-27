@@ -195,7 +195,7 @@ async function processProfileReminders(db, messaging, nowMs) {
 async function processPlayerEngagement(db, messaging, now) {
   const usersSnapshot = await db.collection('users').where('status', '==', 'active').get();
   const bookingsSnapshot = await db.collection('bookings')
-    .where('status', 'in', ['confirmed', 'completed', 'CONFIRMED', 'COMPLETED'])
+    .where('status', 'in', ['confirmed', 'completed', 'CONFIRMED', 'COMPLETED', 'cancelled'])
     .get();
   const bookingsByUid = new Map();
   bookingsSnapshot.forEach((doc) => {
@@ -216,12 +216,52 @@ async function processPlayerEngagement(db, messaging, now) {
   const daytime = local.hour >= 9 && local.hour < 21;
   const openings = daytime ? await db.collection('bookings').where('date','>=',today).get() : null;
   const occupied = new Set(openings?.docs.filter(d=>d.get('status')!=='cancelled').map(d=>d.get('slotId')));
-  const settings = (await db.doc('settings/general').get()).data();
+  const general = db.doc('settings/general');
+  const settings = (await general.get()).data() ?? {};
+  const { windows } = require('./_schedule');
+  const history = settings.streakDays ?? {};
+  const startMs = slot => Date.parse(slot.date+'T'+slot.startTime+':00+05:30');
+  const todaySlots = windows(settings,today);
+  // Once a slot started on an open day, a later pause cannot erase it.
+  const opened = history[today] === true || todaySlots.some(s=>startMs(s)<=nowMs);
+  if (history[today] !== opened) {
+    history[today] = opened;
+    await general.set({streakDays:{[today]:opened}}, {merge:true});
+  }
+  const nextSlot = isSundayReminderWindow && todaySlots.find(s=>startMs(s)>nowMs+1800000 &&
+    !openings.docs.some(d=>d.get('date')===today && d.get('status')!=='cancelled' &&
+      d.get('startTime')<s.endTime && d.get('endTime')>s.startTime));
+  const closedWeeks = new Map();
+  function closedWeek(week) {
+    if (closedWeeks.has(week)) return closedWeeks.get(week);
+    const closed = Array.from({length:7},(_,i)=>new Date(Date.parse(week)+i*86400000).toISOString().slice(0,10)).every(date=>{
+      if (date<today && typeof history[date]==='boolean') return !history[date];
+      if (history[date]) return false;
+      if (date<currentWeek && !settings.dateOverrides?.[date] &&
+          !(settings.maintenanceMode && settings.maintenanceStartDate && settings.maintenanceEndDate &&
+            settings.maintenanceStartDate<=date && settings.maintenanceEndDate>=date)) return false;
+      return windows(settings,date).length===0;
+    });
+    closedWeeks.set(week,closed);
+    return closed;
+  }
+  function streakFrom(cursor,weeks,officeWeeks) {
+    let count=0;
+    const first = [...weeks].sort()[0];
+    while (first && cursor>=first) {
+      if (weeks.has(cursor)) count++;
+      else if (!officeWeeks.has(cursor) && !closedWeek(cursor)) break;
+      cursor=shiftWeek(cursor,-1);
+    }
+    return count;
+  }
   const available = openings?.docs.map(d=>d.data()).filter(b=>b.status==='cancelled' && require('./_schedule').scheduledSlot(settings,b.date,b.startTime)?.endTime === b.endTime && !!b.endTime && !openings.docs.some(d=>d.get('date')===b.date && d.get('status')!=='cancelled' && d.get('startTime')<b.endTime && d.get('endTime')>b.startTime) && !occupied.has(b.slotId) &&
     b.slotId && Date.parse(b.date+'T'+b.startTime+':00+05:30') > nowMs+1800000) || [];
   const processUser = async (userDoc) => {
     const user = userDoc.data();
     const bookings = bookingsByUid.get(userDoc.id) || [];
+    const officeWeeks = new Set(bookings.filter(b=>b.status==='cancelled' && b.cancelledByOffice && b.date)
+      .map(b=>weekStartKey(...b.date.split('-').map(Number))));
     const { earned, sessions, counted } = earnedBadges(bookings, nowMs);
     if (user.engagementNotificationsInitialized !== true) {
       // Seed existing achievements as already known so the first deployment does not
@@ -257,9 +297,7 @@ async function processPlayerEngagement(db, messaging, now) {
         const weeks = new Set(played.map(s=>s.week));
         let best = 0;
         for (let w of weeks) {
-          let n=0;
-          while (weeks.has(w)) { n++; w=shiftWeek(w,-1); }
-          best=Math.max(best,n);
+          best=Math.max(best,streakFrom(w,weeks,officeWeeks));
         }
         const before = earnedBadges(counted.filter(b=>b.date<month+'-01'),Date.parse(month+'-01')-IST_OFFSET_MS-1);
         const after = earnedBadges(counted.filter(b=>b.date<first),Date.parse(first)-IST_OFFSET_MS-1);
@@ -285,16 +323,11 @@ async function processPlayerEngagement(db, messaging, now) {
           'home?date='+match.date+'&slotId='+encodeURIComponent(match.slotId));
       }
     }
-    if (!user.fcmToken || !isSundayReminderWindow) return;
+    if (!user.fcmToken || !nextSlot || officeWeeks.has(currentWeek)) return;
     const bookedThisWeek = counted.some((booking) => booking.date >= currentWeek && booking.date < shiftWeek(currentWeek, 1));
     if (bookedThisWeek) return;
     const playedWeeks = new Set(sessions.map((session) => session.week));
-    let streak = 0;
-    let cursor = previousWeek;
-    while (playedWeeks.has(cursor)) {
-      streak += 1;
-      cursor = shiftWeek(cursor, -1);
-    }
+    const streak = streakFrom(previousWeek,playedWeeks,officeWeeks);
     if (streak === 0) return;
 
     const eventRef = await claimEvent(db, `streak_${userDoc.id}_${currentWeek}`);
@@ -305,7 +338,7 @@ async function processPlayerEngagement(db, messaging, now) {
           title: 'Keep your turf streak going 🔥',
           body: `You’re on a ${streak}-week run. Book a slot for this week to keep it alive.`,
         },
-        data: { link: 'laketownturf://home', kind: 'streak_reminder' },
+        data: { link: 'laketownturf://home?date='+today+'&slotId='+encodeURIComponent(today+'-'+nextSlot.startTime), kind: 'streak_reminder' },
       });
     }
   };
