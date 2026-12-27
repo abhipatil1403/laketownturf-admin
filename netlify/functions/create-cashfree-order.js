@@ -28,7 +28,7 @@ exports.handler = async (event) => {
     const day = new Date(date).getUTCDay(), hour = Number(startTime.slice(0,2));
     const weekend = day === 0 || day === 6;
     if (!(start.getTime() > Date.now()) || new Date(date).toISOString().slice(0,10) !== date ||
-        day === 1 || !(weekend ? [7,8,9,10,16,17,18,19] : [19]).includes(hour))
+        (settingsSnap.data()?.closedDays ?? [1]).includes(day) || !(weekend ? [7,8,9,10,16,17,18,19] : [19]).includes(hour))
       return json(400,{error:'Outside the turf timetable'});
     if (!lockSnap.exists || lockSnap.get('uid') !== actor.uid || Date.now() - (lockSnap.get('timestamp') || 0) > 18 * 60 * 1000) return json(409, { error: 'Slot reservation expired. Please select the slot again.' });
     if (bookingSnap.exists && bookingSnap.get('status') !== 'cancelled') return json(409, { error: 'Slot is already booked' });
@@ -41,11 +41,15 @@ exports.handler = async (event) => {
     const base = Math.round(slot.price * 100);
     const passes = Math.round(guestPass * 100) * guests.length;
     const subtotal = base + passes;
-    // Round the combined charge once. Allocate any rounding difference to GST.
-    const numerator = BigInt(subtotal) * BigInt(Math.round(gatewayPercent * 100));
-    const fee = Number((numerator + 5000n) / 10000n);
-    const charge = Number((numerator * BigInt(10000 + Math.round(gstPercent * 100)) + 50000000n) / 100000000n);
-    const expectedAmount = (subtotal + charge) / 100;
+    // Invert the combined deduction on the amount collected, in integer paise.
+    const gateway = BigInt(Math.round(gatewayPercent * 100));
+    const keep = 100000000n - gateway * BigInt(10000 + Math.round(gstPercent * 100));
+    if (keep <= 0n) return json(503, {error:'Invalid pricing settings'});
+    const gross = (BigInt(subtotal) * 100000000n + keep / 2n) / keep;
+    if (gross > BigInt(Number.MAX_SAFE_INTEGER)) return json(503,{error:'Pricing out of range'});
+    const fee = Number((gross * gateway + 5000n) / 10000n);
+    const charge = Number(gross) - subtotal;
+    const expectedAmount = Number(gross) / 100;
     const pricing = {gatewayPercent,gstPercent,guestPass,base:base/100,passes:passes/100,fee:fee/100,tax:(charge-fee)/100};
     if (expectedAmount <= 0 || body.amount !== expectedAmount) return json(400, { error: 'Booking amount changed. Refresh and try again.' });
     const existingOrders = await db.collection('cashfree_orders').where('slotId', '==', slotId).limit(20).get();

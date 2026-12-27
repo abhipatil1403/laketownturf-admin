@@ -216,7 +216,8 @@ async function processPlayerEngagement(db, messaging, now) {
   const daytime = local.hour >= 9 && local.hour < 21;
   const openings = daytime ? await db.collection('bookings').where('date','>=',today).get() : null;
   const occupied = new Set(openings?.docs.filter(d=>d.get('status')!=='cancelled').map(d=>d.get('slotId')));
-  const available = openings?.docs.map(d=>d.data()).filter(b=>b.status==='cancelled' && !occupied.has(b.slotId) &&
+  const closedDays = (await db.doc('settings/general').get()).data()?.closedDays ?? [1];
+  const available = openings?.docs.map(d=>d.data()).filter(b=>b.status==='cancelled' && !closedDays.includes(new Date(b.date).getUTCDay()) && !occupied.has(b.slotId) &&
     b.slotId && Date.parse(b.date+'T'+b.startTime+':00+05:30') > nowMs+1800000) || [];
   const processUser = async (userDoc) => {
     const user = userDoc.data();

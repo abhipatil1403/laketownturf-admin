@@ -6,6 +6,10 @@ import { format, addDays, startOfDay, getDay } from 'date-fns';
 
 export default function SlotsPage() {
   const [selectedDate, setSelectedDate] = useState(startOfDay(new Date()));
+  const [closedDays, setClosedDays] = useState([1]);
+  useEffect(() => onSnapshot(doc(db,'settings','general'), snap => {
+    setClosedDays(snap.data()?.closedDays ?? [1]);
+  }), []);
   const [slots, setSlots] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
@@ -35,10 +39,10 @@ export default function SlotsPage() {
     let virtualSlots = [];
     const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
 
-    if (dayOfWeek === 1) {
-      // Monday: Closed
+    if (closedDays.includes(dayOfWeek)) {
+      // Weekly closure
     } else if (!isWeekend) {
-      // Tuesday to Friday: 7-8 PM (19:00 - 20:00), 200 Rs
+      // Open weekdays: 7-8 PM (19:00 - 20:00), 200 Rs
       virtualSlots.push({
         slotId: `${dateStr}-19:00`,
         date: dateStr,
@@ -132,7 +136,7 @@ export default function SlotsPage() {
       unsubOverrides();
       unsubBookings();
     };
-  }, [selectedDate]);
+  }, [selectedDate, closedDays]);
 
   const handleUpdatePrice = async (slot, newPrice) => {
     try {
@@ -192,8 +196,8 @@ export default function SlotsPage() {
       {/* Actions */}
       <div className="flex justify-between items-center">
         <div>
-          {getDay(selectedDate) === 1 ? (
-             <span className="text-amberCTA text-sm font-medium flex items-center"><AlertTriangle size={16} className="mr-2"/> Turf is closed on Mondays</span>
+          {closedDays.includes(getDay(selectedDate)) ? (
+             <span className="text-amberCTA text-sm font-medium flex items-center"><AlertTriangle size={16} className="mr-2"/> Turf is closed on {format(selectedDate, 'EEEE')}</span>
           ) : (
              <span className="text-textSecondary text-sm">
                {getDay(selectedDate) === 0 || getDay(selectedDate) === 6 

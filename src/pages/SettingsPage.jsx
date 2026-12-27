@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { collection, onSnapshot, getDocs, doc, setDoc } from 'firebase/firestore';
 import { db } from '../firebase';
+import WeeklyClosures from './WeeklyClosures';
 import PricingSettings from './PricingSettings';
 import { Save, AlertTriangle } from 'lucide-react';
 
@@ -138,6 +139,7 @@ export default function SettingsPage() {
       </div>
 
       <PricingSettings />
+      <WeeklyClosures />
 
       {error && (
         <div className="p-4 bg-dangerRed/10 border border-dangerRed/20 rounded-lg flex items-start space-x-3 text-dangerRed">
