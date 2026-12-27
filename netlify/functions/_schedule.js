@@ -2,9 +2,12 @@ const defaults = require('../../src/defaultSchedule.json');
 
 function scheduledSlot(settings, date, startTime) {
   const day = new Date(date).getUTCDay();
-  if ((settings?.closedDays ?? [1]).includes(day)) return null;
+  const special = settings?.dateOverrides?.[date];
+  if (!special && (settings?.closedDays ?? [1]).includes(day)) return null;
+  if (settings?.maintenanceMode && (!settings.maintenanceStartDate || !settings.maintenanceEndDate ||
+      (date >= settings.maintenanceStartDate && date <= settings.maintenanceEndDate))) return null;
   const schedule = settings?.schedule ?? defaults;
-  const ranges = schedule.days?.[day] ?? [];
+  const ranges = special?.slots ?? schedule.days?.[day] ?? [];
   const valid = t => /^([01]\d|2[0-3]):[0-5]\d$/.test(t);
   const entry = ranges.find(r => r.start === startTime);
   if (!entry || !valid(entry.start) || !valid(entry.end) || entry.end <= entry.start ||

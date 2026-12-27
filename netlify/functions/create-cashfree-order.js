@@ -28,7 +28,7 @@ exports.handler = async (event) => {
     const start = new Date(date+'T'+startTime+':00+05:30');
     const slot = scheduledSlot(settingsSnap.data(), date, startTime);
     if (!(start.getTime() > Date.now()) || new Date(date).toISOString().slice(0,10) !== date || !slot ||
-        (body.endTime ?? (settingsSnap.data()?.schedule ? '' : slot.endTime)) !== slot.endTime)
+        (body.endTime ?? ((settingsSnap.data()?.schedule || settingsSnap.data()?.dateOverrides?.[date]) ? '' : slot.endTime)) !== slot.endTime)
       return json(409,{error:'Slot times changed. Refresh the app and select an available slot.'});
     if (slotSnap.data()?.endTime === slot.endTime) slot.price = slotSnap.get('price') ?? slot.price;
     const booked = await db.collection('bookings').where('date','==',date).get();

@@ -1,3 +1,4 @@
+import DateSchedule from './DateSchedule';
 import defaults from '../defaultSchedule.json';
 import React, { useState, useEffect } from 'react';
 import { collection, query, where, onSnapshot, doc, setDoc, deleteDoc } from 'firebase/firestore';
@@ -7,12 +8,17 @@ import { format, addDays, startOfDay, getDay } from 'date-fns';
 
 export default function SlotsPage() {
   const [selectedDate, setSelectedDate] = useState(startOfDay(new Date()));
+  const [exceptions,setExceptions] = useState(null);
+  const [bookings,setBookings] = useState([]);
+  const key = format(selectedDate,'yyyy-MM-dd');
+  const exception = exceptions?.[key];
   const [schedule,setSchedule] = useState(defaults);
   const [closedDays, setClosedDays] = useState([1]);
   useEffect(() => onSnapshot(doc(db,'settings','general'), snap => {
     setSchedule(snap.data()?.schedule ?? defaults);
     setClosedDays(snap.data()?.closedDays ?? [1]);
-  }), []);
+    setExceptions(snap.data()?.dateOverrides ?? {});
+  },()=>setError('Unable to load the weekly schedule.')), []);
   const [slots, setSlots] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
@@ -39,14 +45,18 @@ export default function SlotsPage() {
     const dayOfWeek = getDay(selectedDate);
     
     const price = [0,6].includes(dayOfWeek) ? schedule.weekendPrice : schedule.weekdayPrice;
-    const virtualSlots = closedDays.includes(dayOfWeek) ? [] : schedule.days[dayOfWeek].map(({start,end}) => ({
+    const windows = exception?.slots ?? (closedDays.includes(dayOfWeek) ? [] : schedule.days[dayOfWeek]);
+    const virtualSlots = windows.map(({start,end}) => ({
       slotId: dateStr+'-'+start, date: dateStr, startTime:start, endTime:end, price
     }));
 
     let currentOverrides = {};
     let currentBookings = {};
+    setBookings([]);
+    let ready = false;
 
     const updateFinalSlots = () => {
+      if (!ready) return;
       const finalSlots = virtualSlots.map(vSlot => {
         const custom = currentOverrides[vSlot.slotId];
         const override = custom?.endTime === vSlot.endTime ? custom : null;
@@ -86,6 +96,8 @@ export default function SlotsPage() {
           currentBookings[data.slotId] = data;
         }
       });
+      setBookings(Object.values(currentBookings));
+      ready = true;
       updateFinalSlots();
     }, (err) => {
       console.error(err);
@@ -97,7 +109,7 @@ export default function SlotsPage() {
       unsubOverrides();
       unsubBookings();
     };
-  }, [selectedDate, closedDays, schedule]);
+  }, [selectedDate, closedDays, schedule, exception]);
 
   const handleUpdatePrice = async (slot, newPrice) => {
     if (!/^\d+(\.\d{1,2})?$/.test(newPrice) || Number(newPrice)<=0 || Number(newPrice)>10000000) {
@@ -158,11 +170,18 @@ export default function SlotsPage() {
         })}
       </div>
 
+      <label className="block text-sm text-textSecondary">Choose another date
+        <input type="date" value={key} min={format(new Date(),'yyyy-MM-dd')}
+          onChange={e=>{if(e.target.value) setSelectedDate(new Date(e.target.value+'T00:00:00'));}}
+          className="ml-3 bg-darkNavySurface text-textPrimary border border-cardBorder p-2 rounded-lg"/>
+      </label>
+      {exceptions && <DateSchedule key={key} date={key} saved={exception} bookings={bookings}
+        regular={closedDays.includes(getDay(selectedDate)) ? [] : schedule.days[getDay(selectedDate)]}/>}
       {/* Actions */}
       <div className="flex justify-between items-center">
         <div>
-          {closedDays.includes(getDay(selectedDate)) ? (
-             <span className="text-amberCTA text-sm font-medium flex items-center"><AlertTriangle size={16} className="mr-2"/> Turf is closed on {format(selectedDate, 'EEEE')}</span>
+          {(exception ? !exception.slots.length : closedDays.includes(getDay(selectedDate))) ? (
+             <span className="text-amberCTA text-sm font-medium flex items-center"><AlertTriangle size={16} className="mr-2"/> Turf closed · {format(selectedDate, 'd MMM yyyy')}</span>
           ) : (
              <span className="text-textSecondary text-sm">
                {format(selectedDate,'EEEE')} · {slots.length} slots · Default ₹{[0,6].includes(getDay(selectedDate)) ? schedule.weekendPrice : schedule.weekdayPrice}
