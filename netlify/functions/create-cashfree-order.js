@@ -29,13 +29,13 @@ exports.handler = async (event) => {
     if (!(start.getTime() > Date.now()) || new Date(date).toISOString().slice(0,10) !== date ||
         day === 1 || !(weekend ? [7,8,9,10,16,17,18,19] : [19]).includes(hour))
       return json(400,{error:'Outside the turf timetable'});
-    if (!lockSnap.exists || lockSnap.get('uid') !== actor.uid || Date.now() - (lockSnap.get('timestamp') || 0) > 15 * 60 * 1000) return json(409, { error: 'Slot reservation expired. Please select the slot again.' });
+    if (!lockSnap.exists || lockSnap.get('uid') !== actor.uid || Date.now() - (lockSnap.get('timestamp') || 0) > 18 * 60 * 1000) return json(409, { error: 'Slot reservation expired. Please select the slot again.' });
     if (bookingSnap.exists && bookingSnap.get('status') !== 'cancelled') return json(409, { error: 'Slot is already booked' });
     const slot = {date,startTime,endTime:String(hour+1).padStart(2,'0')+':00',price:slotSnap.data()?.price ?? (weekend ? 300 : 200)};
     const expectedAmount = Math.round((Number(slot.price) + guests.length * 100) * 100) / 100;
     if (!Number.isFinite(expectedAmount) || expectedAmount <= 0 || Math.abs(Number(body.amount) - expectedAmount) > 0.009) return json(400, { error: 'Booking amount changed. Refresh and try again.' });
     const existingOrders = await db.collection('cashfree_orders').where('slotId', '==', slotId).limit(20).get();
-    const existing = existingOrders.docs.find((doc) => doc.get('uid') === actor.uid && doc.get('status') === 'created' && Date.now() - (doc.get('createdAt') || 0) < 14 * 60 * 1000);
+    const existing = existingOrders.docs.find((doc) => doc.get('uid') === actor.uid && doc.get('status') === 'created' && Date.now() - (doc.get('createdAt') || 0) < 16 * 60 * 1000);
     if (existing) {
         if (existing.get('amount') !== expectedAmount || JSON.stringify(existing.get('guests').map(g=>g.name)) !== JSON.stringify(safeGuests.map(g=>g.name)) || existing.get('cashfreeEnvironment') !== cashfreeConfig().env)
           return json(409,{error:'An earlier checkout is still active. Wait for it to expire.'});
@@ -53,7 +53,7 @@ exports.handler = async (event) => {
         order_id: orderId,
         order_amount: expectedAmount,
         order_currency: 'INR',
-        order_expiry_time: new Date(Date.now() + 14 * 60 * 1000).toISOString(),
+        order_expiry_time: new Date(Date.now() + 16 * 60 * 1000).toISOString(),
         customer_details: {
           customer_id: actor.uid.slice(0, 50),
           customer_name: String(customer.name || 'Lake Town Turf member').slice(0, 100),
