@@ -465,7 +465,7 @@ export default function BookingsPage() {
                                     booking.guests.map((g, i) => (
                                       <div key={i} className="flex justify-between bg-darkNavySurface p-2 rounded border border-cardBorder">
                                         <span className="text-sm text-textPrimary">{g.name}</span>
-                                        <span className="text-xs font-bold text-primaryGreen mt-0.5">₹100</span>
+                                        <span className="text-xs font-bold text-primaryGreen mt-0.5">₹{Number(g.fee ?? 100).toFixed(2)}</span>
                                       </div>
                                     ))
                                   ) : (
@@ -510,7 +510,12 @@ export default function BookingsPage() {
                                   </div>
                                   <div>
                                     <p className="text-xs text-textSecondary uppercase tracking-wide mb-1">Amount Paid</p>
-                                    <p className="text-sm font-bold text-primaryGreen">₹{booking.amount}</p>
+                                    <p className="text-sm font-bold text-primaryGreen">₹{Number(booking.amount).toFixed(2)}</p>
+                                    {booking.pricing && <div className="text-xs text-textSecondary mt-2 space-y-1">
+                                      <p>Slot ₹{booking.pricing.base.toFixed(2)} · Passes ₹{booking.pricing.passes.toFixed(2)}</p>
+                                      <p>Gateway ({booking.pricing.gatewayPercent}%) ₹{booking.pricing.fee.toFixed(2)}</p>
+                                      <p>GST on fee ({booking.pricing.gstPercent}%) ₹{booking.pricing.tax.toFixed(2)}</p>
+                                    </div>}
                                   </div>
                                   <div>
                                     <p className="text-xs text-textSecondary uppercase tracking-wide mb-1">Transaction Time</p>

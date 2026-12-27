@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { collection, onSnapshot, getDocs, doc, setDoc } from 'firebase/firestore';
 import { db } from '../firebase';
+import PricingSettings from './PricingSettings';
 import { Save, AlertTriangle } from 'lucide-react';
 
 export default function SettingsPage() {
@@ -133,8 +134,10 @@ export default function SettingsPage() {
         <h1 className="text-2xl font-bold text-textPrimary flex items-center">
           Settings
         </h1>
-        <p className="text-textSecondary mt-1">Pause bookings and tell players when the turf will reopen.</p>
+        <p className="text-textSecondary mt-1">Manage pricing, maintenance and office contact details.</p>
       </div>
+
+      <PricingSettings />
 
       {error && (
         <div className="p-4 bg-dangerRed/10 border border-dangerRed/20 rounded-lg flex items-start space-x-3 text-dangerRed">

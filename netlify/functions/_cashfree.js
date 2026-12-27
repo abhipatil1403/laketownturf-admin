@@ -82,7 +82,7 @@ async function finalizeCashfreePayment(db, orderId, cfOrder, payments) {
     tx.set(bookingRef, {
       bookingId, uid: order.uid, slotId: order.slot.slotId, date: order.slot.date,
       startTime: order.slot.startTime, endTime: order.slot.endTime,
-      status: 'pending_verification', paymentStatus: 'paid', amount: order.amount,
+      status: 'pending_verification', paymentStatus: 'paid', amount: order.amount, pricing: order.pricing ?? null,
       timestamp: Date.now(), players: order.players, guests: order.guests,
       cashfreeOrderId: orderId, cashfreePaymentId: String(successful.cf_payment_id),
     });
