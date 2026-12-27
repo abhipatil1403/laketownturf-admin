@@ -14,10 +14,11 @@ exports.handler = async (event) => {
       if (user.get('role') !== 'admin') return json(403, { error: 'This payment belongs to another player' });
     }
     const refundKey = crypto.createHash('sha256').update(`lake-town-turf-refund:${orderId}`).digest('hex');
-    const refundId = `ltt_refund_${refundKey.slice(0, 32)}`;
+    const refundId = `ltt_${refundKey.slice(0, 32)}`;
+    const requestKey = [refundKey.slice(0,8),refundKey.slice(8,12),'4'+refundKey.slice(13,16),'8'+refundKey.slice(17,20),refundKey.slice(20,32)].join('-');
     const response = await cashfreeRequest(`/orders/${encodeURIComponent(orderId)}/refunds`, {
       method: 'POST',
-      headers: { 'x-idempotency-key': refundKey, 'x-request-id': crypto.randomUUID() },
+      headers: { 'x-idempotency-key': requestKey, 'x-request-id': crypto.randomUUID() },
       body: JSON.stringify({ refund_id: refundId, refund_amount: Number(orderSnap.get('amount')), refund_note: 'Lake Town Turf booking cancellation' }),
     });
     return json(200, { refund_id: response.refund_id || refundId, refund_status: response.refund_status || 'PENDING' });

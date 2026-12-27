@@ -86,7 +86,7 @@ async function finalizeCashfreePayment(db, orderId, cfOrder, payments) {
       timestamp: Date.now(), players: order.players, guests: order.guests,
       cashfreeOrderId: orderId, cashfreePaymentId: String(successful.cf_payment_id),
     });
-    tx.create(receiptRef, { uid: order.uid, bookingId, createdAt: FieldValue.serverTimestamp() });
+    tx.create(receiptRef, { orderId, uid: order.uid, bookingId, createdAt: FieldValue.serverTimestamp() });
     tx.update(orderRef, { status: 'verified', paymentId: String(successful.cf_payment_id), receiptToken, verifiedAt: FieldValue.serverTimestamp() });
     tx.delete(lockRef);
   });

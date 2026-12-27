@@ -7,7 +7,7 @@ Android checkout is configured for Cashfree Sandbox. Add these values to the Net
 - `CASHFREE_CLIENT_ID`: Cashfree test App ID
 - `CASHFREE_CLIENT_SECRET`: Cashfree test Secret Key
 - `CASHFREE_ENV`: `sandbox`
-- `CASHFREE_WEBHOOK_SECRET`: webhook secret from the Cashfree sandbox webhook configuration
+Webhook signatures use the Cashfree PG client secret.
 - `FIREBASE_SERVICE_ACCOUNT`: the existing Firebase service-account JSON used by admin functions
 
 Register this URL in Cashfree sandbox for successful payment and refund status events:

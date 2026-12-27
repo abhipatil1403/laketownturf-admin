@@ -4,7 +4,7 @@ const { firebaseAdmin, cashfreeRequest, finalizeCashfreePayment, json } = requir
 exports.handler = async (event) => {
   if (event.httpMethod !== 'POST') return json(405, { error: 'Method not allowed' });
   try {
-    const secret = process.env.CASHFREE_WEBHOOK_SECRET;
+    const secret = process.env.CASHFREE_CLIENT_SECRET;
     if (!secret) return json(503, { error: 'Cashfree webhook secret is not configured' });
     const rawBody = event.isBase64Encoded ? Buffer.from(event.body || '', 'base64').toString('utf8') : (event.body || '');
     const headers = Object.fromEntries(Object.entries(event.headers || {}).map(([key, value]) => [key.toLowerCase(), value]));
@@ -28,6 +28,7 @@ exports.handler = async (event) => {
       }
       return json(200, { received: true });
     }
+    if (['FAILED','USER_DROPPED'].includes(payload.data?.payment?.payment_status)) return json(200, {received:true});
     const cfOrder = await cashfreeRequest(`/orders/${encodeURIComponent(orderId)}`);
     const payments = await cashfreeRequest(`/orders/${encodeURIComponent(orderId)}/payments`);
     await finalizeCashfreePayment(firebaseAdmin().db, orderId, cfOrder, payments);

@@ -113,8 +113,8 @@ const handler = async (event) => {
 
             await messaging.send({
               token,
-              notification: { title, body },
-              data: { link: "laketownturf://bookings", kind: "booking_reminder" }
+              notification: { title, body: timeDiffMins <= 30 && booking.cashfreeOrderId ? body + ' Tap to have your receipt ready.' : body },
+              data: { link: 'laketownturf://bookings?bookingId=' + encodeURIComponent((timeDiffMins <= 30 && booking.cashfreeOrderId ? 'receipt:' : '') + doc.id), kind: "booking_reminder" }
             });
             await db.collection('bookings').doc(doc.id).update({
               [`remindersSent.${reminderType}`]: true

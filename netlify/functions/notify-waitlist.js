@@ -58,7 +58,7 @@ exports.handler = async (event) => {
         await messaging.sendEachForMulticast({
           notification: { title: wlTitle, body: wlBody },
           tokens: tokens,
-          data: { link: 'laketownturf://home' }
+          data: { link: 'laketownturf://home?date='+encodeURIComponent(date)+'&slotId='+encodeURIComponent(slotId) }
         });
       }
       // Clear the waitlist so they aren't notified again

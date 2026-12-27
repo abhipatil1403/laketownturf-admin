@@ -121,14 +121,16 @@ export default function BookingsPage() {
         }
       }
 
+      let targetId = bookingId;
       if (newStatus === 'cancelled' && bookingId.startsWith('booking_')) {
         // Copy to a new auto-ID document to free up the "lock" document for the slot
         const cancelledRef = doc(collection(db, 'bookings'));
+        targetId = cancelledRef.id;
         if (booking) {
           const { id: _id, ...dataToSave } = booking;
           await setDoc(cancelledRef, {
             ...dataToSave,
-            ...updateData
+            ...updateData, bookingId: targetId
           });
         }
         await deleteDoc(doc(db, 'bookings', bookingId));
@@ -157,7 +159,7 @@ export default function BookingsPage() {
           fetch('/.netlify/functions/notify', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ token: user.fcmToken, title, body, data: { link: 'laketownturf://bookings' } })
+            body: JSON.stringify({ token: user.fcmToken, title, body, data: { link: 'laketownturf://bookings?bookingId=' + encodeURIComponent((newStatus === 'confirmed' && booking.cashfreeOrderId ? 'receipt:' : '') + targetId) } })
           }).catch(err => console.error('Notification error:', err));
         }
       }

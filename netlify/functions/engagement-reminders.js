@@ -212,6 +212,12 @@ async function processPlayerEngagement(db, messaging, now) {
   const previousWeek = shiftWeek(currentWeek, -1);
   const isSundayReminderWindow = local.weekday === 0 && local.hour === 10 && local.minute < 15;
 
+  const today = dateKey(local.year,local.month,local.day);
+  const daytime = local.hour >= 9 && local.hour < 21;
+  const openings = daytime ? await db.collection('bookings').where('date','>=',today).get() : null;
+  const occupied = new Set(openings?.docs.filter(d=>d.get('status')!=='cancelled').map(d=>d.get('slotId')));
+  const available = openings?.docs.map(d=>d.data()).filter(b=>b.status==='cancelled' && !occupied.has(b.slotId) &&
+    b.slotId && Date.parse(b.date+'T'+b.startTime+':00+05:30') > nowMs+1800000) || [];
   const processUser = async (userDoc) => {
     const user = userDoc.data();
     const bookings = bookingsByUid.get(userDoc.id) || [];
@@ -230,11 +236,54 @@ async function processPlayerEngagement(db, messaging, now) {
         await sendClaimed(db, messaging, badgeEventRefs.map(({ ref }) => ref), {
           token: user.fcmToken,
           notification: { title, body },
-          data: { link: 'laketownturf://profile', kind: 'badge_unlocked' },
+          data: { link: 'laketownturf://analytics', kind: 'badge_unlocked' },
         });
       }
     }
 
+    if (user.fcmToken && daytime && sessions.length) {
+      const uid = userDoc.id;
+      const send = async (kind,key,title,body,path) => {
+        const ref = await claimEvent(db,[kind,uid,key].join('_'));
+        if (ref) await sendClaimed(db,messaging,[ref],{token:user.fcmToken,notification:{title,body},data:{kind,link:'laketownturf://'+path}});
+      };
+      const last = sessions.map(s=>s.date).sort().at(-1);
+      const idle = (Date.parse(today)-Date.parse(last))/86400000;
+      if (local.hour === 11 && local.day === 1) {
+        const first = today.slice(0,7)+'-01';
+        const month = new Date(Date.parse(first)-86400000).toISOString().slice(0,7);
+        const played = sessions.filter(s=>s.date.startsWith(month));
+        const weeks = new Set(played.map(s=>s.week));
+        let best = 0;
+        for (let w of weeks) {
+          let n=0;
+          while (weeks.has(w)) { n++; w=shiftWeek(w,-1); }
+          best=Math.max(best,n);
+        }
+        const before = earnedBadges(counted.filter(b=>b.date<month+'-01'),Date.parse(month+'-01')-IST_OFFSET_MS-1);
+        const after = earnedBadges(counted.filter(b=>b.date<first),Date.parse(first)-IST_OFFSET_MS-1);
+        if (played.length) await send('recap',month,'Your turf month • '+month,
+          played.length+' matches · Best streak of '+best+' weeks · '+(after.earned.length-before.earned.length)+' badges earned','analytics');
+      }
+      if (local.hour === 17 && idle >= 14 && !counted.some(b=>b.date>=today))
+        await send('comeback',last,'Ready for another match?', 'See what’s open at Lake Town Turf this week.','home');
+      const next = BADGE_MILESTONES.find(([n])=>n===counted.length+1);
+      if (local.hour===18 && next && idle<=7)
+        await send('near_badge',next[1],'One booking away from '+next[2],'View your badge progress and plan your next match.','analytics');
+      const frequencies = new Map();
+      for (const b of counted.filter(b=>b.date<today)) {
+        const key = new Date(b.date).getUTCDay()+'_'+b.startTime;
+        frequencies.set(key,(frequencies.get(key)||0)+1);
+      }
+      const favorite = [...frequencies].sort((a,b)=>b[1]-a[1])[0];
+      const match = available.find(b=>b.uid!==uid && favorite?.[1]>=2 &&
+        favorite[0]===new Date(b.date).getUTCDay()+'_'+b.startTime && !counted.some(c=>c.date===b.date));
+      if (match) {
+        const daily=await claimEvent(db,'opening_day_'+uid+'_'+today);
+        if (daily) await send('opening',match.slotId,'Your usual time opened up',match.date+' at '+match.startTime+' IST. Tap to check availability.',
+          'home?date='+match.date+'&slotId='+encodeURIComponent(match.slotId));
+      }
+    }
     if (!user.fcmToken || !isSundayReminderWindow) return;
     const bookedThisWeek = counted.some((booking) => booking.date >= currentWeek && booking.date < shiftWeek(currentWeek, 1));
     if (bookedThisWeek) return;

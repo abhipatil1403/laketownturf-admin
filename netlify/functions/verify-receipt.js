@@ -18,7 +18,11 @@ exports.handler = async (event) => {
     const receipt = await db.collection('receipt_verifications').doc(tokenHash).get();
     const bookingDoc = receipt.exists ? await db.collection('bookings').doc(receipt.get('bookingId')).get() : null;
     const booking = bookingDoc?.data();
-    const valid = !!booking && booking.paymentStatus === 'paid' && ['pending_verification', 'confirmed', 'completed'].includes(booking.status) && !!booking.cashfreeOrderId && !!booking.cashfreePaymentId;
+    const order = booking?.cashfreeOrderId ? await db.collection('cashfree_orders').doc(booking.cashfreeOrderId).get() : null;
+    const valid = !!booking && order?.get('status') === 'verified' && order.get('receiptToken') === token &&
+      order.get('paymentId') === booking.cashfreePaymentId && order.get('uid') === booking.uid &&
+      order.get('amount') === booking.amount && order.get('slot.date') === booking.date &&
+      order.get('slot.startTime') === booking.startTime && order.get('slot.endTime') === booking.endTime && booking.paymentStatus === 'paid' && ['confirmed', 'completed'].includes(booking.status) && !!booking.cashfreeOrderId && !!booking.cashfreePaymentId;
     let fields = [];
     if (valid) {
       const user = await db.collection('users').doc(booking.uid).get();
@@ -31,6 +35,17 @@ exports.handler = async (event) => {
         ['Booking status', booking.status.replaceAll('_', ' ')],
       ];
     }
+    const test = valid && order.get('cashfreeEnvironment') !== 'production';
+    const start = Date.parse(booking?.date + 'T' + booking?.startTime + ':00+05:30');
+    let end = Date.parse(booking?.date + 'T' + booking?.endTime + ':00+05:30');
+    if (end <= start) end += 86400000;
+    const ok = valid && !test && booking.status === 'confirmed' && Date.now() >= start - 1800000 && Date.now() < end;
+    if (event.queryStringParameters?.format === 'json') return {
+      statusCode:200, headers:{'content-type':'application/json','cache-control':'no-store'},
+      body:JSON.stringify({ok,title: !valid ? 'Receipt not verified' : test ? 'Test payment – no entry' : ok ? 'Confirmed for this slot' : 'Outside entry window',
+        details:valid ? fields.map(([k,v])=>k+'  '+v).join('\n\n') : 'No confirmed paid booking matches this code.'})
+    };
+    if (test) return {statusCode:200,headers:{'content-type':'text/html','cache-control':'no-store'},body:html('invalid','Test payment','Sandbox receipt only. No entry.',fields)};
     return { statusCode: 200, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }, body: html(valid ? 'verified' : 'invalid', valid ? 'Receipt is genuine' : 'Receipt not verified', valid ? 'Compare the receipt with these official details. Any edited date, slot, player, flat, or amount will not match.' : 'No current paid booking matches this QR code.', fields) };
   } catch (error) {
     console.error('Receipt verification unavailable:', error.message);
