@@ -8,14 +8,11 @@ async function postRefund(destination, options) {
 
   let proxy;
   try {
-    proxy = new URL(process.env.FIXIE_URL);
-    if (!['http:', 'https:'].includes(proxy.protocol) || !proxy.hostname.endsWith('.usefixie.com')
+    proxy = new URL(process.env.NOBLE_PROXY_URL);
+    if (proxy.protocol !== 'https:' || proxy.port !== '3129' || !proxy.hostname.endsWith('.noble-ip.com')
         || !proxy.username || !proxy.password || proxy.pathname !== '/' || proxy.search || proxy.hash) {
       throw new Error();
     }
-    // Upgrade the default Fixie HTTP URL so the CONNECT credentials also use TLS.
-    proxy.protocol = 'https:';
-    proxy.port = '443';
     decodeURIComponent(proxy.password);
     decodeURIComponent(proxy.username);
   } catch {

@@ -64,7 +64,7 @@ exports.handler = async (event) => {
     return json(200, { refund_id: refundId, refund_status: response.refund_status });
   } catch (error) {
     if (error.code === 'proxy_configuration') {
-      console.error('Check FIXIE_URL in Netlify Functions settings');
+      console.error('Check NOBLE_PROXY_URL in Netlify Functions settings');
       return json(503, { reason: 'gateway_ip' });
     }
     if (/whitelist|allowlist/i.test(error.message || '')) {
