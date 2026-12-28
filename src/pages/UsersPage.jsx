@@ -2,7 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { collection, query, onSnapshot, doc, updateDoc } from 'firebase/firestore';
 import { db } from '../firebase';
-import { CheckCircle, XCircle, Search } from 'lucide-react';
+import { CheckCircle, XCircle, Search, MoreVertical, ShieldOff, ShieldCheck, Trash2, Eraser, RotateCcw } from 'lucide-react';
+import { auth } from '../firebase';
 import { format } from 'date-fns';
 
 export default function UsersPage() {
@@ -15,6 +16,9 @@ export default function UsersPage() {
   const [revokingUserId, setRevokingUserId] = useState(null);
   const [revokeReason, setRevokeReason] = useState('');
   const [revokeOtherReason, setRevokeOtherReason] = useState('');
+  const [actionUser, setActionUser] = useState(null);
+  const [actionType, setActionType] = useState(null);
+  const [actionBusy, setActionBusy] = useState(false);
 
   const PREDEFINED_REVOKE_REASONS = [
     'Maintenance dues not cleared',
@@ -71,6 +75,35 @@ export default function UsersPage() {
       console.error("Error updating user status: ", error);
       alert("Failed to update user status.");
     }
+  };
+
+  const runUserAction = async () => {
+    if (!actionUser || !actionType) return;
+    setActionBusy(true);
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      const response = await fetch('/.netlify/functions/admin-user-action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ userId: actionUser.id, action: actionType }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Action failed');
+      setActionUser(null);
+      setActionType(null);
+    } catch (error) {
+      alert(error.message || 'The user action could not be completed.');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const actionCopy = {
+    delete_account: ['Delete account and all data?', 'This permanently removes the Firebase account, profile, bookings and waitlist entries.'],
+    clear_data: ['Clear user data?', 'This removes profile fields, bookings and waitlist entries, then returns the account to pending.'],
+    disable_auth: ['Disable sign-in?', 'The user will be unable to sign in until access is enabled again.'],
+    enable_auth: ['Enable sign-in?', 'This allows the user to sign in again.'],
+    reset_profile: ['Reset profile?', 'This clears the profile fields and returns the user to pending approval.'],
   };
 
   if (loading) {
@@ -228,6 +261,20 @@ export default function UsersPage() {
                       Grant Access
                     </button>
                   )}
+                  <button
+                    onClick={() => { setActionUser(user); setActionType(user.authDisabled ? 'enable_auth' : 'disable_auth'); }}
+                    className="p-2 text-textSecondary hover:text-textPrimary rounded-lg"
+                    title={user.authDisabled ? 'Enable sign-in' : 'Disable sign-in'}
+                  >
+                    {user.authDisabled ? <ShieldCheck size={18} /> : <ShieldOff size={18} />}
+                  </button>
+                  <button
+                    onClick={() => { setActionUser(user); setActionType('delete_account'); }}
+                    className="p-2 text-dangerRed hover:bg-dangerRed/10 rounded-lg"
+                    title="Delete account and data"
+                  >
+                    <Trash2 size={18} />
+                  </button>
                 </td>
               </tr>
                 );
@@ -297,6 +344,34 @@ export default function UsersPage() {
                 className="px-4 py-2 bg-dangerRed text-darkNavy font-bold rounded hover:bg-opacity-90 transition-colors"
               >
                 Revoke Access
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {actionUser && actionType && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="bg-darkNavySurface border border-cardBorder rounded-xl p-6 w-full max-w-md shadow-2xl">
+            <h3 className="text-xl font-bold text-textPrimary mb-2">{actionCopy[actionType][0]}</h3>
+            <p className="text-textSecondary text-sm mb-4">
+              {actionCopy[actionType][1]}<br />
+              <span className="text-textPrimary font-medium">{actionUser.name || actionUser.email}</span>
+            </p>
+            <div className="grid grid-cols-2 gap-2 mb-5">
+              {[
+                ['clear_data', 'Clear data', Eraser],
+                ['reset_profile', 'Reset profile', RotateCcw],
+              ].map(([type, label, Icon]) => (
+                <button key={type} onClick={() => setActionType(type)} className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2 text-sm ${actionType === type ? 'border-primaryGreen text-primaryGreen' : 'border-cardBorder text-textSecondary'}`}>
+                  <Icon size={16} /> {label}
+                </button>
+              ))}
+            </div>
+            <div className="flex justify-end gap-3">
+              <button onClick={() => { setActionUser(null); setActionType(null); }} className="px-4 py-2 text-textSecondary">Cancel</button>
+              <button disabled={actionBusy} onClick={runUserAction} className={`px-4 py-2 rounded font-bold ${actionType === 'delete_account' ? 'bg-dangerRed text-darkNavy' : 'bg-primaryGreen text-darkNavy'}`}>
+                {actionBusy ? 'Working…' : actionType === 'delete_account' ? 'Delete permanently' : actionCopy[actionType][0].replace('?', '')}
               </button>
             </div>
           </div>
