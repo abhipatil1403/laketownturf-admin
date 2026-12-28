@@ -53,6 +53,7 @@ async function cashfreeRequest(path, options = {}) {
   if (!response.ok) {
     const error = new Error(data.message || data.type || `Cashfree returned ${response.status}`);
     error.status = response.status;
+    error.gatewayCode = data.code;
     throw error;
   }
   return data;

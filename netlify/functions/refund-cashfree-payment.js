@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const { authenticate, cashfreeRequest, json } = require('./_cashfree');
+const { authenticate, cashfreeRequest, cashfreeConfig, json } = require('./_cashfree');
 
 exports.handler = async (event) => {
   if (event.httpMethod !== 'POST') return json(405, { error: 'Method not allowed' });
@@ -7,23 +7,71 @@ exports.handler = async (event) => {
     const actor = await authenticate(event);
     if (!actor) return json(401, { error: 'Sign in required' });
     const orderId = String(JSON.parse(event.body || '{}').order_id || '');
+    if (!/^ltt_[a-f0-9]{32}$/.test(orderId)) return json(400, { error: 'Invalid order' });
     const orderSnap = await actor.db.collection('cashfree_orders').doc(orderId).get();
     if (!orderSnap.exists || orderSnap.get('status') !== 'verified') return json(404, { error: 'Verified Cashfree order not found' });
+    const environment = cashfreeConfig().env;
+    if (orderSnap.get('cashfreeEnvironment') !== environment) return json(409, { reason: 'environment' });
+    const amount = Number(orderSnap.get('amount'));
+    if (!Number.isFinite(amount) || amount <= 0) return json(409, { reason: 'review' });
+    const booking = await actor.db.collection('bookings').doc('booking_' + orderSnap.get('slotId')).get();
     if (orderSnap.get('uid') !== actor.uid) {
       const user = await actor.db.collection('users').doc(actor.uid).get();
       if (user.get('role') !== 'admin') return json(403, { error: 'This payment belongs to another player' });
     }
+    if (!booking.exists || booking.get('cashfreeOrderId') !== orderId ||
+        booking.get('uid') !== orderSnap.get('uid') || Number(booking.get('amount')) !== amount ||
+        !['confirmed', 'pending_verification'].includes(booking.get('status'))) {
+      return json(409, { reason: 'review' });
+    }
+    const start = Date.parse(booking.get('date') + 'T' + booking.get('startTime') + ':00+05:30');
+    const deadline = Math.min(start, Math.max(start - 4 * 3600000, Number(booking.get('timestamp')) + 900000));
+    const path = '/orders/' + encodeURIComponent(orderId) + '/refunds';
     const refundKey = crypto.createHash('sha256').update(`lake-town-turf-refund:${orderId}`).digest('hex');
     const refundId = `ltt_${refundKey.slice(0, 32)}`;
     const requestKey = [refundKey.slice(0,8),refundKey.slice(8,12),'4'+refundKey.slice(13,16),'8'+refundKey.slice(17,20),refundKey.slice(20,32)].join('-');
-    const response = await cashfreeRequest(`/orders/${encodeURIComponent(orderId)}/refunds`, {
-      method: 'POST',
-      headers: { 'x-idempotency-key': requestKey, 'x-request-id': crypto.randomUUID() },
-      body: JSON.stringify({ refund_id: refundId, refund_amount: Number(orderSnap.get('amount')), refund_note: 'Lake Town Turf booking cancellation' }),
-    });
-    return json(200, { refund_id: response.refund_id || refundId, refund_status: response.refund_status || 'PENDING' });
+    const lookup = async () => {
+      try {
+        return await cashfreeRequest(path + '/' + refundId);
+      } catch (err) {
+        if (err.status === 404) return null;
+        throw err;
+      }
+    };
+    let response = await lookup();
+    if (!response) {
+      if (!Number.isFinite(deadline) || Date.now() >= deadline) {
+        const user = await actor.db.collection('users').doc(actor.uid).get();
+        if (user.get('role') !== 'admin') return json(409, { reason: 'deadline' });
+      }
+      try {
+        response = await cashfreeRequest(path, {
+          method: 'POST',
+          headers: { 'x-idempotency-key': requestKey, 'x-request-id': crypto.randomUUID() },
+          body: JSON.stringify({ refund_id: refundId, refund_amount: amount,
+            refund_note: environment === 'sandbox' ? 'SUCCESS' : 'Lake Town Turf booking cancellation' }),
+        });
+      } catch (err) {
+        response = await lookup().catch(() => null);
+        if (!response) throw err;
+      }
+    }
+    if (response.refund_id !== refundId || response.order_id !== orderId ||
+        Number(response.refund_amount) !== amount) return json(409, { reason: 'review' });
+    if (!['SUCCESS', 'PENDING', 'PENDING_APPROVAL', 'ONHOLD', 'ACTIVE'].includes(response.refund_status)) {
+      return json(409, { reason: 'rejected' });
+    }
+    return json(200, { refund_id: refundId, refund_status: response.refund_status });
   } catch (error) {
-    console.error('Cashfree refund request failed:', error.message);
-    return json(error.status || 500, { error: error.message || 'Could not request Cashfree refund' });
+    if (/whitelist|allowlist/i.test(error.message || '')) {
+      const ip = error.message.match(/\b(?:\d{1,3}\.){3}\d{1,3}\b/)?.[0];
+      console.error('Cashfree refund blocked by merchant IP allowlist', ip || 'IP unavailable');
+      return json(502, { reason: 'gateway_ip' });
+    }
+    console.error('Cashfree refund request failed:', error.status, error.gatewayCode);
+    if (error.code?.startsWith('auth/')) return json(401, { error: 'Sign in again' });
+    const reason = [401, 403].includes(error.status) ? 'gateway_auth'
+      : [400, 422].includes(error.status) ? 'rejected' : 'review';
+    return json(502, { reason });
   }
 };

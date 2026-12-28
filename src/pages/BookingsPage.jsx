@@ -101,7 +101,7 @@ export default function BookingsPage() {
         } catch (err) {
           console.error('Cashfree refund failed', err);
           alert('Could not request the Cashfree refund. Check the Cashfree dashboard before refunding manually.');
-          updateData.paymentStatus = 'refund_failed';
+          return;
         }
       } else if (newStatus === 'cancelled' && booking?.razorpayPaymentId) {
         try {
