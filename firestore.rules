@@ -65,12 +65,17 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
-    // Bookings Collection
-    // - Users can read bookings (needed to check slot availability)
-    // - Player submissions must await approval before a stamped receipt is available.
-    // - Users can update their own booking ONLY to change status to CANCELLED
-    match /bookings/{bookingId} {
+    // Players share occupied times only. Cancellation removes both records atomically.
+    match /slot_occupancy/{bookingId} {
       allow read: if canPlay();
+      allow write: if isAdmin();
+      allow delete: if canPlay()
+        && get(/databases/$(database)/documents/bookings/$(bookingId)).data.uid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/bookings/$(bookingId)).data.status == 'cancelled';
+    }
+
+    match /bookings/{bookingId} {
+      allow read: if isAdmin() || (canPlay() && resource.data.uid == request.auth.uid);
       // Only the trusted server can create a booking after checking Cashfree.
       allow create: if isAdmin();
 
@@ -80,7 +85,8 @@ service cloud.firestore {
       allow update: if canPlay()
         && request.auth.uid == resource.data.uid
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'paymentStatus'])
-        && request.resource.data.status == 'cancelled';
+        && request.resource.data.status == 'cancelled'
+        && !existsAfter(/databases/$(database)/documents/slot_occupancy/$(bookingId));
 
       allow delete: if isAdmin();
     }

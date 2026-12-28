@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
-import { collection, query, onSnapshot, doc, updateDoc, setDoc, deleteDoc, orderBy } from 'firebase/firestore';
+import { collection, query, onSnapshot, doc, updateDoc, writeBatch, orderBy } from 'firebase/firestore';
 import { auth, db } from '../firebase';
 import { Calendar, Search, AlertTriangle, IndianRupee, Users, CheckCircle, XCircle, CreditCard, Copy, Download } from 'lucide-react';
 import { format, parseISO, isBefore, startOfToday } from 'date-fns';
@@ -125,16 +125,19 @@ export default function BookingsPage() {
       let targetId = bookingId;
       if (newStatus === 'cancelled' && bookingId.startsWith('booking_')) {
         // Copy to a new auto-ID document to free up the "lock" document for the slot
+        const batch = writeBatch(db);
         const cancelledRef = doc(collection(db, 'bookings'));
         targetId = cancelledRef.id;
         if (booking) {
           const { id: _id, ...dataToSave } = booking;
-          await setDoc(cancelledRef, {
+          batch.set(cancelledRef, {
             ...dataToSave,
             ...updateData, bookingId: targetId
           });
         }
-        await deleteDoc(doc(db, 'bookings', bookingId));
+        batch.delete(doc(db, 'bookings', bookingId));
+        batch.delete(doc(db, 'slot_occupancy', bookingId));
+        await batch.commit();
       } else {
         await updateDoc(doc(db, 'bookings', bookingId), updateData);
       }

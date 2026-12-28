@@ -51,9 +51,12 @@ exports.handler = async (event) => {
     const collections = ['bookings', 'waitlists', 'locks', 'profile_reminder_targets', 'feedback', 'cashfree_orders', 'receipt_verifications'];
     for (const collectionName of collections) {
       const snapshot = await db.collection(collectionName).where('uid', '==', userId).get();
-      for (let start = 0; start < snapshot.docs.length; start += 400) {
+      for (let start = 0; start < snapshot.docs.length; start += 200) {
         const batch = db.batch();
-        snapshot.docs.slice(start, start + 400).forEach((item) => batch.delete(item.ref));
+        snapshot.docs.slice(start, start + 200).forEach((item) => {
+          batch.delete(item.ref, { lastUpdateTime: item.updateTime });
+          if (collectionName === 'bookings') batch.delete(db.collection('slot_occupancy').doc(item.id));
+        });
         await batch.commit();
       }
     }
