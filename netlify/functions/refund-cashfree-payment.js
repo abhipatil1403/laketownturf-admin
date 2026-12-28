@@ -63,9 +63,13 @@ exports.handler = async (event) => {
     }
     return json(200, { refund_id: refundId, refund_status: response.refund_status });
   } catch (error) {
+    if (error.code === 'proxy_connect') {
+      console.error('Noble IP refused CONNECT before Cashfree', error.tunnelStatus);
+      return json(503, { reason: 'review' });
+    }
     if (error.code === 'proxy_configuration') {
       console.error('Check NOBLE_PROXY_URL in Netlify Functions settings');
-      return json(503, { reason: 'gateway_ip' });
+      return json(503, { reason: 'review' });
     }
     if (/whitelist|allowlist/i.test(error.message || '')) {
       const ip = error.message.match(/\b(?:\d{1,3}\.){3}\d{1,3}\b/)?.[0];

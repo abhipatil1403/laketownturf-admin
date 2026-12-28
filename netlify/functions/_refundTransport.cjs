@@ -18,14 +18,20 @@ async function postRefund(destination, options) {
   } catch {
     throw Object.assign(new Error('Refund proxy configuration missing or invalid'), {code: 'proxy_configuration'});
   }
+  const agent = new HttpsProxyAgent(proxy, {timeout: 10000});
+  let tunnelStatus;
+  agent.once('proxyConnect', ({statusCode}) => { tunnelStatus = statusCode; });
   const response = await fetchViaProxy(destination, {
     ...options,
-    agent: new HttpsProxyAgent(proxy, {timeout: 10000}),
+    agent,
     signal: AbortSignal.timeout(15000),
     redirect: 'error',
     size: 256 * 1024,
   });
-  if (response.status === 407) throw Object.assign(new Error('Proxy authentication failed'), {code: 'proxy_configuration'});
+  if (tunnelStatus !== undefined && tunnelStatus !== 200) {
+    response.body?.destroy();
+    throw Object.assign(new Error('Refund tunnel refused'), {code: 'proxy_connect', tunnelStatus});
+  }
   return response;
 }
 
