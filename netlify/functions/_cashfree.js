@@ -36,7 +36,9 @@ function cashfreeConfig() {
 
 async function cashfreeRequest(path, options = {}) {
   const cfg = cashfreeConfig();
-  const response = await fetch(`${cfg.base}${path}`, {
+  const send = options.method === 'POST' && path.endsWith('/refunds')
+    ? require('./_refundTransport.cjs').postRefund : fetch;
+  const response = await send(`${cfg.base}${path}`, {
     ...options,
     headers: {
       'x-client-id': cfg.id,

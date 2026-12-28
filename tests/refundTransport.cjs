@@ -1,0 +1,53 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const order = 'ltt_' + '1'.repeat(32);
+const path = '/orders/' + order + '/refunds';
+const destination = 'https://sandbox.cashfree.com/pg' + path;
+
+function fixture(url) {
+  const calls = [];
+  const env = {FIXIE_URL: url, CASHFREE_CLIENT_ID: 'sample', CASHFREE_CLIENT_SECRET: 'sample'};
+  const fake = route => async (target, options) => {
+    calls.push({route, target, options});
+    return {ok: true, status: 200, text: async () => '{}'};
+  };
+  function load(file, mocks) {
+    const module = {exports: {}};
+    vm.runInNewContext(fs.readFileSync(require.resolve('../netlify/functions/' + file), 'utf8'), {
+      module, require: name => mocks[name] || require(name), process: {env},
+      fetch: fake('direct'), URL, AbortSignal
+    });
+    return module.exports;
+  }
+  const transport = load('_refundTransport.cjs', {'node-fetch': fake('tunnel')});
+  const api = load('_cashfree.js', {'./_refundTransport.cjs': transport});
+  return {calls, transport, api};
+}
+
+test('only refund creation uses the encrypted proxy', async () => {
+  const {calls, api} = fixture('http://fixie:sample@example.usefixie.com:80');
+  await api.cashfreeRequest(path, {method:'POST'});
+  await api.cashfreeRequest(path + '/ref123');
+  await api.cashfreeRequest('/orders', {method:'POST'});
+  assert.deepEqual(calls.map(c => c.route), ['tunnel', 'direct', 'direct']);
+  assert.equal(calls[0].target, destination);
+  assert.equal(calls[0].options.agent.proxy.protocol, 'https:');
+  assert.equal(calls[0].options.agent.connectOpts.port, 443);
+  assert.equal(calls[0].options.redirect, 'error');
+});
+
+test('invalid configuration never falls back to direct creation', async () => {
+  for (const url of [undefined, 'invalid', 'https://example.usefixie.com', 'https://fixie:sample@other.example']) {
+    const {calls, api} = fixture(url);
+    await assert.rejects(api.cashfreeRequest(path, {method:'POST'}), {code:'proxy_configuration'});
+    assert.equal(calls.length, 0);
+  }
+});
+
+test('refuse unrelated destinations', async () => {
+  const {transport, calls} = fixture('https://fixie:sample@example.usefixie.com');
+  await assert.rejects(transport.postRefund('https://example.com' + path, {method:'POST'}));
+  assert.equal(calls.length, 0);
+});

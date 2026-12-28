@@ -63,6 +63,10 @@ exports.handler = async (event) => {
     }
     return json(200, { refund_id: refundId, refund_status: response.refund_status });
   } catch (error) {
+    if (error.code === 'proxy_configuration') {
+      console.error('Check FIXIE_URL in Netlify Functions settings');
+      return json(503, { reason: 'gateway_ip' });
+    }
     if (/whitelist|allowlist/i.test(error.message || '')) {
       const ip = error.message.match(/\b(?:\d{1,3}\.){3}\d{1,3}\b/)?.[0];
       console.error('Cashfree refund blocked by merchant IP allowlist', ip || 'IP unavailable');
