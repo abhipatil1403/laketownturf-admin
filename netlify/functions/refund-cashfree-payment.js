@@ -64,11 +64,11 @@ exports.handler = async (event) => {
     return json(200, { refund_id: refundId, refund_status: response.refund_status });
   } catch (error) {
     if (error.code === 'proxy_connect') {
-      console.error('Noble IP refused CONNECT before Cashfree', error.tunnelStatus);
+      console.error('Refund connection failed at', error.stage);
       return json(503, { reason: 'review' });
     }
     if (error.code === 'proxy_configuration') {
-      console.error('Check NOBLE_PROXY_URL in Netlify Functions settings');
+      console.error('Check REFUND_SSH settings in Netlify Functions settings');
       return json(503, { reason: 'review' });
     }
     if (/whitelist|allowlist/i.test(error.message || '')) {

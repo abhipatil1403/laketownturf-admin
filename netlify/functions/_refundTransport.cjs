@@ -1,38 +1,58 @@
-const { HttpsProxyAgent } = require('https-proxy-agent');
-const fetchViaProxy = require('node-fetch');
+const {Client} = require('ssh2');
+const {Agent} = require('node:https');
+const tls = require('node:tls');
+const {isIPv4} = require('node:net');
+const fetch = require('node-fetch');
 
-// Only the create-refund API needs a fixed source IP. Keep status lookups direct.
+function config() {
+  const host = process.env.REFUND_SSH_IP;
+  const pin = process.env.REFUND_SSH_HOST_SHA256;
+  const key = process.env.REFUND_SSH_KEY_BASE64;
+  if (!isIPv4(host || '') || !/^[a-f0-9]{64}$/.test(pin || '') || !key) {
+    throw Object.assign(new Error('Missing refund SSH settings'), {code:'proxy_configuration'});
+  }
+  return {host, algorithms:{serverHostKey:['ssh-ed25519']}, username:'lttrefund', privateKey:Buffer.from(key,'base64'),
+    hostHash:'sha256', hostVerifier: hash => hash === pin, readyTimeout:6000};
+}
+
+// Preserve TLS all the way to Cashfree. The VM never receives payment credentials.
 async function postRefund(destination, options) {
   if (!/^https:\/\/(sandbox|api)\.cashfree\.com\/pg\/orders\/ltt_[a-f0-9]{32}\/refunds$/.test(destination)
       || options.method !== 'POST') throw new Error('Unexpected refund destination');
-
-  let proxy;
+  const host = new URL(destination).hostname;
+  const settings = config();
+  const client = new Client();
+  const agent = new Agent({keepAlive:false});
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  let stage = 'ssh';
+  client.on('error', () => controller.abort());
+  agent.createConnection = (_, done) => {
+    client.once('ready', () => {
+      stage = 'forward';
+      client.forwardOut('127.0.0.1', 0, host, 443, (err, socket) => {
+        if (err) return done(err);
+        if (controller.signal.aborted) return socket.destroy();
+        stage = 'tls';
+        const secure = tls.connect({socket, servername:host, rejectUnauthorized:true});
+        secure.once('secureConnect', () => { stage = 'cashfree'; });
+        done(null, secure);
+      });
+    });
+    client.connect(settings);
+  };
   try {
-    proxy = new URL(process.env.NOBLE_PROXY_URL);
-    if (proxy.protocol !== 'https:' || proxy.port !== '3129' || !proxy.hostname.endsWith('.noble-ip.com')
-        || !proxy.username || !proxy.password || proxy.pathname !== '/' || proxy.search || proxy.hash) {
-      throw new Error();
-    }
-    decodeURIComponent(proxy.password);
-    decodeURIComponent(proxy.username);
+    const response = await fetch(destination, {...options, agent, signal:controller.signal,
+      redirect:'error', size:256 * 1024});
+    const body = await response.text();
+    return {status:response.status, ok:response.ok, text:async () => body};
   } catch {
-    throw Object.assign(new Error('Refund proxy configuration missing or invalid'), {code: 'proxy_configuration'});
+    throw Object.assign(new Error('Refund transport failed'), {code:'proxy_connect', stage});
+  } finally {
+    clearTimeout(timer);
+    agent.destroy();
+    client.destroy();
   }
-  const agent = new HttpsProxyAgent(proxy, {timeout: 10000});
-  let tunnelStatus;
-  agent.once('proxyConnect', ({statusCode}) => { tunnelStatus = statusCode; });
-  const response = await fetchViaProxy(destination, {
-    ...options,
-    agent,
-    signal: AbortSignal.timeout(15000),
-    redirect: 'error',
-    size: 256 * 1024,
-  });
-  if (tunnelStatus !== undefined && tunnelStatus !== 200) {
-    response.body?.destroy();
-    throw Object.assign(new Error('Refund tunnel refused'), {code: 'proxy_connect', tunnelStatus});
-  }
-  return response;
 }
 
-module.exports = { postRefund };
+module.exports = {postRefund};
