@@ -98,6 +98,10 @@ async function finalizeCashfreePayment(db, orderId, cfOrder, payments) {
     tx.create(receiptRef, { orderId, uid: order.uid, bookingId, createdAt: FieldValue.serverTimestamp() });
     tx.update(orderRef, { status: 'verified', paymentId: String(successful.cf_payment_id), receiptToken, verifiedAt: FieldValue.serverTimestamp() });
     tx.delete(lockRef);
+  }).catch(async error=>{
+    await require('./_memberAlerts.cjs').paymentWarning(db,orderRef)
+      .catch(e=>console.error('Payment warning unavailable',e.code));
+    throw error;
   });
   const finalOrder = await orderRef.get();
   return { order: finalOrder.data(), paymentId: finalOrder.get('paymentId'), receiptToken: finalOrder.get('receiptToken') };

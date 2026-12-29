@@ -74,6 +74,7 @@ function bookingSession(booking, nowMs) {
   return {
     date: dateKey(year, month, day),
     week: weekStartKey(year, month, day),
+    minutes: (endDay-day)*1440 + endHour*60 + endMinute - startHour*60 - startMinute,
     startHour,
     weekend: dayOfWeek === 0 || dayOfWeek === 6,
     guests: Array.isArray(booking.guests) ? booking.guests.length : 0,
@@ -215,7 +216,7 @@ async function processPlayerEngagement(db, messaging, now) {
 
   const today = dateKey(local.year,local.month,local.day);
   const daytime = local.hour >= 9 && local.hour < 21;
-  const openings = daytime ? await db.collection('bookings').where('date','>=',today).get() : null;
+  const openings = await db.collection('bookings').where('date','>=',today).get();
   const occupied = new Set(openings?.docs.filter(d=>d.get('status')!=='cancelled').map(d=>d.get('slotId')));
   const general = db.doc('settings/general');
   const settings = (await general.get()).data() ?? {};
@@ -258,9 +259,28 @@ async function processPlayerEngagement(db, messaging, now) {
   }
   const available = openings?.docs.map(d=>d.data()).filter(b=>b.status==='cancelled' && require('./_schedule').scheduledSlot(settings,b.date,b.startTime)?.endTime === b.endTime && !!b.endTime && !openings.docs.some(d=>d.get('date')===b.date && d.get('status')!=='cancelled' && d.get('startTime')<b.endTime && d.get('endTime')>b.startTime) && !occupied.has(b.slotId) &&
     b.slotId && Date.parse(b.date+'T'+b.startTime+':00+05:30') > nowMs+1800000) || [];
+  const affected=new Map();
+  for (const doc of openings.docs) {
+    const b=doc.data();
+    if (!['confirmed','pending_verification'].includes(b.status) || !b.endTime ||
+        !(Date.parse(b.date+'T'+b.startTime+':00+05:30')>nowMs)) continue;
+    if (windows(settings,b.date).some(r=>r.start===b.startTime && r.end===b.endTime)) continue;
+    if(!affected.has(b.uid)) affected.set(b.uid,[]);
+    affected.get(b.uid).push(doc);
+  }
   const processUser = async (userDoc) => {
     const user = userDoc.data();
     const bookings = bookingsByUid.get(userDoc.id) || [];
+    const prefs = user.notificationPreferences || {};
+    if (user.fcmToken) {
+      for (const doc of affected.get(userDoc.id) || []) {
+        const b=doc.data();
+        const ref=await claimEvent(db,'closure_'+doc.id+'_'+b.timestamp);
+        if (ref) await sendClaimed(db,messaging,[ref],{token:user.fcmToken,
+          notification:{title:'Your booking needs attention',body:dateLabel(b.date)+' at '+timeLabel(b.startTime)+' is affected by a closure or schedule change. Contact the office.'},
+          data:{kind:'closure',link:'laketownturf://bookings?bookingId='+encodeURIComponent(doc.id)}});
+      }
+    }
     const officeWeeks = new Set(bookings.filter(b=>b.status==='cancelled' && b.cancelledByOffice && b.date)
       .map(b=>weekStartKey(...b.date.split('-').map(Number))));
     const { earned, sessions, counted } = earnedBadges(bookings, nowMs);
@@ -270,7 +290,7 @@ async function processPlayerEngagement(db, messaging, now) {
       await initializeBadgeBaseline(db, userDoc, earned);
     } else if (user.fcmToken) {
       const badgeEventRefs = await claimNewBadges(db, userDoc.id, earned);
-      if (badgeEventRefs.length > 0) {
+      if (prefs.activity!==false && badgeEventRefs.length > 0) {
         const names = badgeEventRefs.map(({ badge }) => badge.title);
         const title = names.length === 1 ? 'New badge unlocked!' : `${names.length} new badges unlocked!`;
         const body = names.length === 1 ? `You earned ${names[0]}. See it in My Activity.`
@@ -286,9 +306,22 @@ async function processPlayerEngagement(db, messaging, now) {
     if (user.fcmToken && daytime && sessions.length) {
       const uid = userDoc.id;
       const send = async (kind,key,title,body,path) => {
+        const group = kind==='opening' ? 'opening' : ['recap','comeback'].includes(kind) ? 'engagement' : 'activity';
+        if (prefs[group]===false) return;
         const ref = await claimEvent(db,[kind,uid,key].join('_'));
         if (ref) await sendClaimed(db,messaging,[ref],{token:user.fcmToken,notification:{title,body},data:{kind,link:'laketownturf://'+path}});
       };
+      const progress=require('./_memberAlerts.cjs').achievements(sessions,(w,weeks)=>streakFrom(w,weeks,officeWeeks));
+      const changes=user.notificationRecords;
+      if(!changes || progress.best>changes.best || progress.hours>changes.hours) {
+        await userDoc.ref.update({notificationRecords:{
+          best:Math.max(changes?.best||0,progress.best), hours:Math.max(changes?.hours||0,progress.hours)
+        }});
+      }
+      if(changes && changes.best>0 && progress.best>changes.best)
+        await send('best',progress.best,'A new personal best!', 'You’ve beaten your longest playing streak. '+progress.best+' weeks in a row!','analytics');
+      if(changes && changes.hours<50 && progress.hours>=50)
+        await send('hours',50,'50 hours on the turf!', 'That’s some serious dedication. See your playing time in My Activity.','analytics');
       const last = sessions.map(s=>s.date).sort().at(-1);
       const idle = (Date.parse(today)-Date.parse(last))/86400000;
       if (local.hour === 11 && local.day === 1) {
@@ -318,13 +351,13 @@ async function processPlayerEngagement(db, messaging, now) {
       const favorite = [...frequencies].sort((a,b)=>b[1]-a[1])[0];
       const match = available.find(b=>b.uid!==uid && favorite?.[1]>=2 &&
         favorite[0]===new Date(b.date).getUTCDay()+'_'+b.startTime && !counted.some(c=>c.date===b.date));
-      if (match) {
+      if (match && prefs.opening!==false) {
         const daily=await claimEvent(db,'opening_day_'+uid+'_'+today);
-        if (daily) await send('opening',match.slotId,'Your usual time opened up',dateLabel(match.date)+' at '+timeLabel(match.startTime)+' IST. Tap to check availability.',
+        if (daily) await send('opening',match.slotId,'Your usual slot is back!',dateLabel(match.date)+' at '+timeLabel(match.startTime)+' IST. Tap to check availability.',
           'home?date='+match.date+'&slotId='+encodeURIComponent(match.slotId));
       }
     }
-    if (!user.fcmToken || !nextSlot || officeWeeks.has(currentWeek)) return;
+    if (prefs.activity===false || !user.fcmToken || !nextSlot || officeWeeks.has(currentWeek)) return;
     const bookedThisWeek = counted.some((booking) => booking.date >= currentWeek && booking.date < shiftWeek(currentWeek, 1));
     if (bookedThisWeek) return;
     const playedWeeks = new Set(sessions.map((session) => session.week));

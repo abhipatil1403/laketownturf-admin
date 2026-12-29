@@ -79,9 +79,12 @@ const handler = async (event) => {
       const timeDiffMs = slotStartTimeUTC.getTime() - now.getTime();
       const timeDiffMins = timeDiffMs / 60000;
       
+      const left = require('./_memberAlerts.cjs').deadlineMinutes(slotStartTimeUTC.getTime(),booking.timestamp,now.getTime());
       let reminderType = null;
       // Check which time window we are in
-      if (timeDiffMins > 0 && timeDiffMins <= 15 && !remindersSent.fifteenMin) {
+      if (left && !remindersSent.deadline) {
+        reminderType = 'deadline';
+      } else if (timeDiffMins > 0 && timeDiffMins <= 15 && !remindersSent.fifteenMin) {
         reminderType = 'fifteenMin';
       } else if (timeDiffMins > 15 && timeDiffMins <= 30 && !remindersSent.thirtyMin) {
         reminderType = 'thirtyMin';
@@ -90,9 +93,10 @@ const handler = async (event) => {
       }
 
       if (reminderType) {
-        const showReceipt = timeDiffMins <= 30 && !!booking.cashfreeOrderId;
-        const title = timeDiffMins <= 30 ? 'Your match starts soon' : 'Upcoming match';
-        const body = dateLabel(booking.date)+' · '+timeLabel(hour+':'+min)+' IST. ' +
+        const deadline = reminderType === "deadline";
+        const showReceipt = !deadline && timeDiffMins <= 30 && !!booking.cashfreeOrderId;
+        const title = deadline ? 'Plans changed?' : timeDiffMins <= 30 ? 'Your match starts soon' : 'Upcoming match';
+        const body = deadline ? 'About '+left+' minutes left to cancel your booking for '+dateLabel(booking.date)+' at '+timeLabel(booking.startTime)+'.' : dateLabel(booking.date)+' · '+timeLabel(hour+':'+min)+' IST. ' +
           (showReceipt ? 'Tap to view your receipt.' : 'Tap to view your booking.');
         promises.push((async () => {
           try {
@@ -100,12 +104,12 @@ const handler = async (event) => {
             const userRef = db.collection('users').doc(booking.uid);
             const userDoc = await userRef.get();
             const token = userDoc.exists ? userDoc.data().fcmToken : null;
-            if (!token) return;
+            if (!token || userDoc.data().notificationPreferences?.[deadline?'deadline':'match']===false) return;
 
             await messaging.send({
               token,
               notification: { title, body },
-              data: { link: 'laketownturf://bookings?bookingId=' + encodeURIComponent((showReceipt ? 'receipt:' : '') + doc.id), kind: "booking_reminder" }
+              data: { link: 'laketownturf://bookings?bookingId=' + encodeURIComponent((showReceipt ? 'receipt:' : '') + doc.id), kind: deadline?'cancellation_deadline':'booking_reminder' }
             });
             await db.collection('bookings').doc(doc.id).update({
               [`remindersSent.${reminderType}`]: true

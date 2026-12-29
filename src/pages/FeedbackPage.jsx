@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { collection, onSnapshot, orderBy, query, doc, updateDoc, serverTimestamp } from 'firebase/firestore';
-import { db } from '../firebase';
+import { auth, db } from '../firebase';
 import { Check, MessageSquare, AlertTriangle } from 'lucide-react';
 
 function formatDate(value) {
@@ -26,6 +26,24 @@ export default function FeedbackPage() {
     });
     return unsubscribe;
   }, []);
+
+  const [drafts, setDrafts] = useState({});
+  const respond = async id => {
+    if (savingId || !drafts[id]?.trim()) return;
+    setSavingId(id);
+    setError('');
+    try {
+      const token = await auth.currentUser.getIdToken();
+      const res = await fetch('/.netlify/functions/member-updates', {
+        method:'POST', headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+        body:JSON.stringify({action:'reply', id, reply:drafts[id].trim()})
+      });
+      if (!res.ok) throw new Error();
+      if ((await res.json()).deliveryFailed) setError('Reply saved. Push notification could not be delivered.');
+      setDrafts(prev=>({...prev,[id]:''}));
+    } catch { setError('Could not confirm the reply. Check the thread before retrying.'); }
+    finally { setSavingId(''); }
+  };
 
   const markReviewed = async (item) => {
     setSavingId(item.id);
@@ -59,7 +77,21 @@ export default function FeedbackPage() {
                   <p className="whitespace-pre-wrap break-words text-textPrimary">{item.message}</p>
                   <p className="mt-3 text-sm text-textSecondary">{item.name || 'Player'}{item.flatNo ? ` · ${item.flatNo}` : ''}{item.email ? ` · ${item.email}` : ''}</p>
                 </div>
-                {item.status === 'new' && <button onClick={() => markReviewed(item)} disabled={savingId === item.id} className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-cardBorder px-3 py-2 text-sm text-textPrimary hover:border-primaryGreen disabled:opacity-50"><Check size={16} />{savingId === item.id ? 'Saving…' : 'Mark reviewed'}</button>}
+                {item.status === 'new' && <button onClick={() => markReviewed(item)} disabled={!!savingId} className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-cardBorder px-3 py-2 text-sm text-textPrimary hover:border-primaryGreen disabled:opacity-50"><Check size={16} />{savingId === item.id ? 'Saving…' : 'Mark reviewed'}</button>}
+              </div>
+              <div className="mt-4 border-t border-cardBorder pt-4">
+                {item.reply ? <>
+                  <p className="text-xs text-primaryGreen font-semibold">Office reply · {formatDate(item.repliedAt)}</p>
+                  <p className="mt-2 text-textPrimary whitespace-pre-wrap break-words">{item.reply}</p>
+                </> : <form onSubmit={e=>{e.preventDefault();respond(item.id)}}>
+                  <textarea aria-label="Office reply" placeholder="Write a reply to this player…" rows={3} maxLength={2000}
+                    className="w-full rounded-lg bg-darkNavy border border-cardBorder text-textPrimary p-3 focus:border-primaryGreen"
+                    value={drafts[item.id] || ''} onChange={e=>setDrafts({...drafts,[item.id]:e.target.value})}/>
+                  <div className="mt-2 flex justify-between items-center">
+                    <span className="text-xs text-textSecondary">Replies are visible to the sender and cannot be edited.</span>
+                    <button disabled={!!savingId || !drafts[item.id]?.trim()} className="bg-primaryGreen rounded-lg px-4 py-2 font-medium text-darkNavy disabled:opacity-50">Send reply</button>
+                  </div>
+                </form>}
               </div>
             </article>
           ))}
