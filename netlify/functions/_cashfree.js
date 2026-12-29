@@ -84,6 +84,10 @@ async function finalizeCashfreePayment(db, orderId, cfOrder, payments) {
     if (!lockSnap.exists || lockSnap.get('uid') !== order.uid) throw new Error('Payment was received after the slot reservation expired. Contact the office for reconciliation.');
     const { slotId, date, startTime, endTime } = order.slot;
     tx.set(db.collection('slot_occupancy').doc(bookingId), { slotId, date, startTime, endTime });
+    if (bookingSnap.exists && bookingSnap.get('status') === 'cancelled') {
+      const archive = db.collection('bookings').doc();
+      tx.create(archive, {...bookingSnap.data(), bookingId:archive.id});
+    }
     tx.set(bookingRef, {
       bookingId, uid: order.uid, slotId: order.slot.slotId, date: order.slot.date,
       startTime: order.slot.startTime, endTime: order.slot.endTime,

@@ -9,7 +9,7 @@ function fixture(mode, env = 'sandbox') {
   const data = {uid: 'owner', amount: 200, cashfreeEnvironment: env, slotId: 'slot',
     cashfreeOrderId: order, date: '2099-01-01', startTime: '19:00', timestamp: Date.now()};
   const db = {collection: name => ({doc: () => ({get: async () => ({
-    exists: true, get: key => key === 'status' ? (name === 'bookings' ? 'confirmed' : 'verified') : data[key],
+    exists: true, data:()=>data, ref:{update:async()=>{}}, get: key => key === 'status' ? (name === 'bookings' ? 'confirmed' : 'verified') : data[key],
   })})})};
   const posts = [];
   const gateway = {
@@ -37,7 +37,7 @@ function fixture(mode, env = 'sandbox') {
   };
   const exports = {};
   require('node:vm').runInNewContext(source, {
-    exports, require: name => name === './_cashfree' ? gateway : require(name), console,
+    exports, require: name => name === './_cashfree' ? gateway : name === './_refundSync.cjs' ? require('../netlify/functions/_refundSync.cjs') : require(name), console,
     URL, AbortSignal, process:{env:mode.startsWith('make') ? {
       MAKE_REFUND_URL:'https://hook.eu1.make.com/'+'a'.repeat(32),MAKE_REFUND_KEY:'z'.repeat(32)
     }:{}},
@@ -79,5 +79,17 @@ test('Make must be independently verified and sandbox only', async () => {
     assert.equal((await handler(event)).status,status);
     assert.equal(posts.length,count);
     if(count) assert.equal(posts[0].refund_amount,200);
+  }
+});
+const {details}=require('../netlify/functions/_refundSync.cjs');
+test('refund updates require a matching full INR refund and cannot undo success',()=>{
+  const b={cashfreeOrderId:order,amount:204.71,paymentStatus:'refund_pending'};
+  const r={order_id:order,refund_id:'test',refund_amount:204.71,refund_status:'SUCCESS',refund_currency:'INR'};
+  assert.equal(details(r,b).paymentStatus,'refunded');
+  assert.equal(details({...r,refund_status:'FAILED'},b).paymentStatus,'refund_failed');
+  assert.equal(details({...r,refund_status:'ONHOLD'},b).paymentStatus,'refund_pending');
+  assert.equal(details({...r,refund_status:'PENDING'},{...b,paymentStatus:'refunded'}),null);
+  for(const patch of [{refund_amount:20},{order_id:'other'},{refund_currency:'USD'},{refund_status:'UNKNOWN'}]) {
+    assert.equal(details({...r,...patch},b),null);
   }
 });

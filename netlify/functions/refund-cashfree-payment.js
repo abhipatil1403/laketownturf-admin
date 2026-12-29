@@ -40,6 +40,15 @@ exports.handler = async (event) => {
     };
     // Dashboard refunds have their own IDs. Never submit a second refund
     // against a partially refunded or ambiguous payment.
+    async function record(refund) {
+      const patch = require('./_refundSync.cjs').details(refund,booking.data());
+      if (!patch) return json(409,{reason:'review'});
+      // The client commits the cancellation and releases occupancy together.
+      // Do not override a newer webhook or a replacement booking.
+      await booking.ref.update({...patch,refundUpdatedAt:Date.now()}, {lastUpdateTime:booking.updateTime})
+        .catch(e=>console.error('Refund details write deferred',e.code));
+      return json(200,{refund_id:refund.refund_id,refund_status:refund.refund_status});
+    }
     const refunds = await cashfreeRequest(path);
     if (!Array.isArray(refunds) || refunds.length > 1) return json(409, {reason:'review'});
     let response = refunds[0];
@@ -49,7 +58,7 @@ exports.handler = async (event) => {
           (response.refund_currency && response.refund_currency !== 'INR')) {
         return json(409, {reason:'review'});
       }
-      return json(200, {refund_id:response.refund_id, refund_status:'SUCCESS'});
+      return await record(response);
     }
     if (refunds.length && !response) return json(409, {reason:'review'});
     if (!response) {
@@ -92,7 +101,7 @@ exports.handler = async (event) => {
     if (!['SUCCESS', 'PENDING', 'PENDING_APPROVAL', 'ONHOLD', 'ACTIVE'].includes(response.refund_status)) {
       return json(409, { reason: 'rejected' });
     }
-    return json(200, { refund_id: refundId, refund_status: response.refund_status });
+    return await record(response);
   } catch (error) {
     if (error.code === 'proxy_connect') {
       console.error('Refund connection failed at', error.stage);

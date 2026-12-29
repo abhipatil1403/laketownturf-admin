@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
-import { collection, query, onSnapshot, doc, updateDoc, writeBatch, orderBy } from 'firebase/firestore';
+import { collection, query, onSnapshot, doc, updateDoc, runTransaction, orderBy } from 'firebase/firestore';
 import { auth, db } from '../firebase';
 import { Calendar, Search, AlertTriangle, IndianRupee, Users, CheckCircle, XCircle, CreditCard, Copy, Download } from 'lucide-react';
 import { format, parseISO, isBefore, startOfToday } from 'date-fns';
@@ -79,7 +79,7 @@ export default function BookingsPage() {
   const updateBookingStatus = async (bookingId, newStatus, reason = null) => {
     try {
       const updateData = { status: newStatus };
-      if (newStatus === 'cancelled') updateData.cancelledByOffice = true;
+      if (newStatus === 'cancelled') Object.assign(updateData, {cancelledByOffice:true,cancelledAt:Date.now()});
       if (reason) {
         updateData.cancellationReason = reason;
       }
@@ -125,19 +125,21 @@ export default function BookingsPage() {
       let targetId = bookingId;
       if (newStatus === 'cancelled' && bookingId.startsWith('booking_')) {
         // Copy to a new auto-ID document to free up the "lock" document for the slot
-        const batch = writeBatch(db);
         const cancelledRef = doc(collection(db, 'bookings'));
         targetId = cancelledRef.id;
-        if (booking) {
-          const { id: _id, ...dataToSave } = booking;
-          batch.set(cancelledRef, {
-            ...dataToSave,
-            ...updateData, bookingId: targetId
-          });
-        }
-        batch.delete(doc(db, 'bookings', bookingId));
-        batch.delete(doc(db, 'slot_occupancy', bookingId));
-        await batch.commit();
+        await runTransaction(db, async tx => {
+          const ref = doc(db, 'bookings', bookingId);
+          const current = (await tx.get(ref)).data();
+          if (!current || current.uid !== booking.uid || current.timestamp !== booking.timestamp ||
+              current.cashfreeOrderId !== booking.cashfreeOrderId || current.status === 'cancelled') {
+            throw new Error('Booking changed. Refresh before continuing.');
+          }
+          const archived = {...current, ...updateData, bookingId:targetId};
+          if (current.paymentStatus === 'refunded') archived.paymentStatus = 'refunded';
+          tx.set(cancelledRef, archived);
+          tx.delete(ref);
+          tx.delete(doc(db, 'slot_occupancy', bookingId));
+        });
       } else {
         await updateDoc(doc(db, 'bookings', bookingId), updateData);
       }
@@ -206,18 +208,23 @@ export default function BookingsPage() {
                b.date.includes(lowerQuery) ||
                paymentId.includes(lowerQuery) ||
                orderId.includes(lowerQuery) ||
+               [b.refundId,b.gatewayRefundId,b.refundReference,b.cancellationReason].some(v=>String(v || '').toLowerCase().includes(lowerQuery)) ||
                amountStr.includes(lowerQuery);
       });
     }
 
     // Time filter
     const today = startOfToday();
-    if (filter === 'pending_verification') {
+    if (filter === 'cancelled') {
+      filtered = filtered.filter(b => b.status === 'cancelled');
+    } else if (filter === 'refunds') {
+      filtered = filtered.filter(b => ['refund_failed','refund_pending'].includes(b.paymentStatus));
+    } else if (filter === 'pending_verification') {
       filtered = filtered.filter(b => b.status === 'pending_verification');
     } else if (filter === 'upcoming') {
       filtered = filtered.filter(b => {
         try {
-          return !isBefore(parseISO(b.date), today) && b.status !== 'pending_verification';
+          return !isBefore(parseISO(b.date), today) && !['pending_verification','cancelled'].includes(b.status);
         } catch { return true; }
       });
     } else if (filter === 'past') {
@@ -314,6 +321,12 @@ export default function BookingsPage() {
                 >
                   Upcoming
                 </button>
+                {['cancelled','refunds'].map(value => (
+                  <button key={value} onClick={()=>setFilter(value)}
+                    className={`px-4 py-2 rounded-md text-sm font-medium whitespace-nowrap ${filter===value?'bg-primaryGreen text-darkNavy':'text-textSecondary hover:text-textPrimary'}`}>
+                    {value==='cancelled'?'Cancelled':'Pending & failed refunds'}
+                  </button>
+                ))}
                 <button 
                   onClick={() => setFilter('past')}
                   className={`px-4 py-2 rounded-md text-sm font-medium transition-colors ${filter === 'past' ? 'bg-primaryGreen text-darkNavy' : 'text-textSecondary hover:text-textPrimary'}`}
@@ -330,7 +343,7 @@ export default function BookingsPage() {
             <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-textSecondary" size={18} />
             <input 
               type="search" aria-label="Search bookings"
-              placeholder="Search by name, flat, or date..." 
+              placeholder="Search bookings, payments or refunds"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="w-full xl:w-64 bg-darkNavySurface border border-cardBorder rounded-lg pl-10 pr-4 py-2.5 text-sm text-textPrimary focus:outline-none focus:border-primaryGreen transition-colors"
@@ -410,8 +423,8 @@ export default function BookingsPage() {
                             <IndianRupee size={14} className="mr-0.5" />
                             {booking.amount}
                           </div>
-                          <span className="text-xs text-primaryGreen font-medium uppercase tracking-wide">
-                            {booking.paymentStatus}
+                          <span className={`text-xs font-medium uppercase tracking-wide ${booking.paymentStatus==='refund_failed'?'text-dangerRed':booking.paymentStatus==='refund_pending'?'text-amberCTA':'text-primaryGreen'}`}>
+                            {booking.paymentStatus?.replaceAll('_',' ')}
                           </span>
                         </td>
                         <td data-label="Status" className="py-4 px-6">
@@ -432,7 +445,7 @@ export default function BookingsPage() {
                             onClick={() => setExpandedBookingId(isExpanded ? null : booking.id)}
                             className="text-sm text-primaryGreen hover:underline font-medium transition-colors"
                           >
-                            {isExpanded ? 'Hide Details' : 'View Roster'}
+                            {isExpanded ? 'Hide Details' : 'View details'}
                           </button>
                         </td>
                       </tr>
@@ -441,6 +454,28 @@ export default function BookingsPage() {
                       {isExpanded && (
                         <tr className="bg-darkNavy/50">
                           <td colSpan="6" className="py-6 px-6 border-b border-cardBorder">
+                            {(booking.status === 'cancelled' || booking.refundId || booking.paymentStatus?.startsWith('refund')) && (
+                              <section className="mb-6 rounded-xl border border-cardBorder p-4">
+                                <h4 className="font-bold text-textPrimary mb-3">Cancellation and refund</h4>
+                                <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-sm">
+                                  {[
+                                    ['Cancelled by',booking.status === 'cancelled' ? (booking.cancelledByOffice?'Office':'Member') : null],
+                                    ['Cancelled at',booking.cancelledAt && new Date(booking.cancelledAt).toLocaleString('en-IN')],
+                                    ['Reason',booking.cancellationReason],
+                                    ['Payment status',booking.paymentStatus?.replaceAll('_',' ')],
+                                    ['Refund amount',booking.refundAmount ? 'INR '+Number(booking.refundAmount).toFixed(2):null],
+                                    ['Cashfree status',booking.refundStatus],
+                                    ['Requested',booking.refundRequestedAt],['Processed',booking.refundProcessedAt],
+                                    ['Refund ID',booking.refundId],['Cashfree refund ID',booking.gatewayRefundId],
+                                    ['Bank reference',booking.refundReference],['Order ID',booking.cashfreeOrderId],
+                                    ['Payment ID',booking.cashfreePaymentId || booking.razorpayPaymentId]
+                                  ].filter(([,v])=>v).map(([label,v])=>(
+                                    <div key={label}><dt className="text-xs text-textSecondary">{label}</dt>
+                                      <dd className="break-all text-textPrimary mt-1">{v}</dd></div>
+                                  ))}
+                                </dl>
+                              </section>
+                            )}
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
                               <div>
                                 <h4 className="flex items-center text-sm font-bold text-textPrimary mb-3 uppercase tracking-wider">
@@ -636,7 +671,7 @@ export default function BookingsPage() {
                     alert("Please enter a specific reason.");
                     return;
                   }
-                  if (window.confirm("CAUTION: Once you cancel this booking, a refund will be processed immediately through Razorpay and cannot be undone. Are you sure you want to proceed?")) {
+                  if (window.confirm("CAUTION: Once you cancel this booking, a refund will be requested through the original payment provider and cannot be undone. Are you sure you want to proceed?")) {
                     updateBookingStatus(cancellingBookingId, 'cancelled', finalReason);
                     setCancellingBookingId(null);
                   }
