@@ -78,3 +78,31 @@ test('only refund creation uses SSH and keeps Cashfree authorization headers', a
   await request('/orders',{method:'POST'});
   assert.deepEqual(calls,['ssh','direct','direct']);
 });
+
+test('fixed IP CONNECT rejects invalid settings and never sends a refund to a denied proxy', async t => {
+  const http = require('node:http');
+  const server = http.createServer();
+  let attempts = 0;
+  server.on('connect', (req,socket,head) => {
+    attempts++;
+    assert.equal(req.url,'sandbox.cashfree.com:443');
+    assert.equal(head.length,0);
+    assert.equal(req.headers['x-client-secret'],undefined);
+    assert.ok(req.headers['proxy-authorization']);
+    socket.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n');
+  });
+  await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
+  t.after(()=>{server.close(); delete process.env.REFUND_PROXY_URL;});
+  process.env.REFUND_PROXY_URL='http://test:sample@127.0.0.1:8080';
+  await assert.rejects(postRefund(destination,options),{code:'proxy_configuration'});
+  const original = net.Socket.prototype.connect;
+  t.mock.method(net.Socket.prototype,'connect',function(...args) {
+    const opts = Array.isArray(args[0]) ? args[0][0] : args[0];
+    if (opts.host === '192.0.2.10') opts.host='127.0.0.1';
+    return original.apply(this,args);
+  });
+  process.env.REFUND_PROXY_URL='http://test:sample@192.0.2.10:'+server.address().port;
+  await assert.rejects(postRefund(destination,{...options,headers:{'x-client-secret':'dummy'}}),
+    {code:'proxy_connect',stage:'connect-403'});
+  assert.equal(attempts,1);
+});

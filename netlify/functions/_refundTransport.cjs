@@ -3,6 +3,38 @@ const {Agent} = require('node:https');
 const tls = require('node:tls');
 const {isIPv4} = require('node:net');
 const fetch = require('node-fetch');
+const {HttpsProxyAgent} = require('https-proxy-agent');
+
+async function viaProxy(destination, options, raw) {
+  let agent;
+  try {
+    const proxy = new URL(raw);
+    if (!['http:', 'https:'].includes(proxy.protocol) || !isIPv4(proxy.hostname) ||
+        !proxy.username || !proxy.password || proxy.pathname !== '/' || proxy.search || proxy.hash ||
+        /^(0|10|127|169\.254|172\.(1[6-9]|2\d|3[01])|192\.168|100\.(6[4-9]|[78]\d|9\d|1[01]\d|12[0-7])|22[4-9]|23\d|24\d|25[0-5])\./.test(proxy.hostname)) throw new Error();
+    agent = new HttpsProxyAgent(proxy, {timeout:8000});
+  } catch {
+    throw Object.assign(new Error('Invalid refund proxy'), {code:'proxy_configuration'});
+  }
+  let stage = 'connect';
+  agent.once('proxyConnect', ({statusCode}) => {
+    stage = statusCode === 200 ? 'cashfree' : 'connect-' + statusCode;
+  });
+  try {
+    const res = await fetch(destination, {...options, agent, redirect:'error',
+      signal:AbortSignal.timeout(15000), size:256 * 1024});
+    if (stage !== 'cashfree') {
+      res.body.destroy();
+      throw new Error();
+    }
+    const body = await res.text();
+    return {status:res.status, ok:res.ok, text:async () => body};
+  } catch {
+    throw Object.assign(new Error('Refund transport failed'), {code:'proxy_connect', stage});
+  } finally {
+    agent.destroy();
+  }
+}
 
 function config() {
   const host = process.env.REFUND_SSH_IP;
@@ -19,6 +51,7 @@ function config() {
 async function postRefund(destination, options) {
   if (!/^https:\/\/(sandbox|api)\.cashfree\.com\/pg\/orders\/ltt_[a-f0-9]{32}\/refunds$/.test(destination)
       || options.method !== 'POST') throw new Error('Unexpected refund destination');
+  if (process.env.REFUND_PROXY_URL) return viaProxy(destination, options, process.env.REFUND_PROXY_URL);
   const host = new URL(destination).hostname;
   const settings = config();
   const client = new Client();

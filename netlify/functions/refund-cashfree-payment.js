@@ -81,7 +81,7 @@ exports.handler = async (event) => {
       return json(503, { reason: 'review' });
     }
     if (error.code === 'proxy_configuration') {
-      console.error('Check REFUND_SSH settings in Netlify Functions settings');
+      console.error('Check REFUND_PROXY_URL or SSH settings in Netlify Functions');
       return json(503, { reason: 'review' });
     }
     if (/whitelist|allowlist/i.test(error.message || '')) {
