@@ -89,7 +89,7 @@ exports.handler = async (event) => {
           JSON.stringify((old.guests || []).map(g => g.name)) === JSON.stringify(safeGuests.map(g => g.name)) &&
           JSON.stringify((old.players || []).map(p => [p.name,p.blockNo,p.flatNo])) === JSON.stringify(safePlayers.map(p => [p.name,p.blockNo,p.flatNo]));
         if (!same) return json(409, {error:'An earlier checkout is still active for this time.'});
-        return json(200, {order_id:doc.id, payment_session_id:old.paymentSessionId});
+        return {resume:doc.id, session:old.paymentSessionId};
       }
       if (recent.length >= 5) return json(429, {error:'Too many new checkouts. Please wait one minute.'});
       tx.set(guard, {attempts:[...recent, now]});
@@ -100,6 +100,21 @@ exports.handler = async (event) => {
       });
       return null;
     });
+    if (decision?.resume) {
+      // A client-side failure may still be processing at the bank. Never create
+      // a second order or return a payable session for an ambiguous attempt.
+      const path = '/orders/' + encodeURIComponent(decision.resume);
+      const [order, attempts] = await Promise.all([
+        cashfreeRequest(path), cashfreeRequest(path + '/payments')
+      ]);
+      if (order.order_id !== decision.resume || order.order_status !== 'ACTIVE' ||
+          Number(order.order_amount) !== expectedAmount || order.order_currency !== 'INR' ||
+          !Array.isArray(attempts) || attempts.some(p =>
+            !['FAILED','USER_DROPPED','CANCELLED','VOID','NOT_ATTEMPTED'].includes(p.payment_status))) {
+        return json(409, {error:'Payment may already be in progress. Check Bookings before paying again.'});
+      }
+      return json(200, {order_id:decision.resume, payment_session_id:decision.session});
+    }
     if (decision) return decision;
     const cfOrder = await cashfreeRequest('/orders', {
       method: 'POST',

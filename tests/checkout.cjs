@@ -26,10 +26,13 @@ function fixture(attempts = []) {
       return result;
     }
   };
+  const gateway = {status:'ACTIVE', attempts:[]};
   const mock = {
     authenticate: async()=>({db,uid:'u'}), cashfreeConfig:()=>({env:'sandbox'}),
     json:(status,body)=>({status,body}),
-    cashfreeRequest: async (_,opts)=>{
+    cashfreeRequest: async (path,opts)=>{
+      if (!opts) return path.endsWith('/payments') ? gateway.attempts :
+        {order_id:path.split('/').pop(), order_status:gateway.status, order_amount:200, order_currency:'INR'};
       calls++;
       await new Promise(resolve=>setImmediate(resolve));
       return {order_id:JSON.parse(opts.body).order_id,payment_session_id:'session'};
@@ -38,7 +41,7 @@ function fixture(attempts = []) {
   const out = {};
   new Function('require','exports',source)(name=>name==='crypto'?require('crypto'):name==='./_schedule'?
     {scheduledSlot:()=>({date:slotId.slice(0,10),startTime:'19:00',endTime:'20:00',price:200})}:mock,out);
-  return {docs,calls:()=>calls,send:(extra={})=>out.handler({httpMethod:'POST',body:JSON.stringify({slotId,amount:200,...extra})})};
+  return {docs,gateway,calls:()=>calls,send:(extra={})=>out.handler({httpMethod:'POST',body:JSON.stringify({slotId,amount:200,...extra})})};
 }
 
 test('concurrent checkout requests create only one payment session and retry reuses it', async()=>{
@@ -66,3 +69,27 @@ test('expired limit permits checkout and another account cannot reuse the sessio
   assert.equal((await f.send()).status,409);
   assert.equal(f.calls(),1);
 });
+
+for (const status of ['FAILED','USER_DROPPED','CANCELLED','NOT_ATTEMPTED']) {
+  test(status+' can retry immediately at the rate limit without a new order or write',async()=>{
+    const f=fixture();
+    const first=await f.send();
+    f.gateway.attempts=[{payment_status:status}];
+    f.docs.get('checkout_limits/u').attempts=Array(5).fill(Date.now());
+    const before=JSON.stringify([...f.docs]);
+    assert.deepEqual(await f.send(),first);
+    assert.equal(f.calls(),1);
+    assert.equal(JSON.stringify([...f.docs]),before);
+  });
+}
+for (const status of ['PENDING','SUCCESS','UNKNOWN','PAID']) {
+  test(status+' blocks a second payment even after a previous drop',async()=>{
+    const f=fixture();
+    await f.send();
+    f.gateway.attempts=[{payment_status:'USER_DROPPED'}];
+    if (status==='PAID') f.gateway.status='PAID';
+    else f.gateway.attempts.push({payment_status:status});
+    assert.equal((await f.send()).status,409);
+    assert.equal(f.calls(),1);
+  });
+}
