@@ -58,7 +58,25 @@ exports.handler = async (event) => {
         if (user.get('role') !== 'admin') return json(409, { reason: 'deadline' });
       }
       try {
-        response = await cashfreeRequest(path, {
+        if (process.env.MAKE_REFUND_URL || process.env.MAKE_REFUND_KEY) {
+          const url = new URL(process.env.MAKE_REFUND_URL);
+          const key = process.env.MAKE_REFUND_KEY;
+          if (!/^https:\/\/hook\.(?:eu1|eu2|us1|us2)\.make\.com\/[a-zA-Z0-9_-]{20,}$/.test(url.href) ||
+              !key || key.length < 32 || environment !== 'sandbox') {
+            return json(503, {reason:'review'});
+          }
+          const relay = await fetch(url, {
+            method:'POST', redirect:'error', signal:AbortSignal.timeout(18000),
+            headers:{'content-type':'application/json','x-make-apikey':key},
+            body:JSON.stringify({order_id:orderId,refund_id:refundId,refund_amount:amount,
+              idempotency_key:requestKey,environment})
+          });
+          await relay.body?.cancel();
+          console.info('Make refund relay HTTP status', relay.status);
+          // Make can acknowledge a queued request before Cashfree processes it.
+          response = await lookup();
+          if (!response) return json(503,{reason:'review'});
+        } else response = await cashfreeRequest(path, {
           method: 'POST',
           headers: { 'x-idempotency-key': requestKey, 'x-request-id': crypto.randomUUID() },
           body: JSON.stringify({ refund_id: refundId, refund_amount: amount,

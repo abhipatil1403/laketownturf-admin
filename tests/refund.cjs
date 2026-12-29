@@ -28,7 +28,7 @@ function fixture(mode, env = 'sandbox') {
         return [];
       }
       if (options) posts.push(JSON.parse(options.body));
-      if (!options && mode !== 'existing' && !posts.length) throw Object.assign(new Error(), {status: 404});
+      if (!options && mode !== 'existing' && (!posts.length || mode === 'make-unverified')) throw Object.assign(new Error(), {status: 404});
       if (options && mode === 'timeout') throw new Error('timeout');
       return {order_id: order, refund_amount: mode === 'partial' ? 10 : 200,
         refund_id: options ? posts[0].refund_id : path.split('/').pop(),
@@ -37,7 +37,16 @@ function fixture(mode, env = 'sandbox') {
   };
   const exports = {};
   require('node:vm').runInNewContext(source, {
-    exports, require: name => name === './_cashfree' ? gateway : require(name), console
+    exports, require: name => name === './_cashfree' ? gateway : require(name), console,
+    URL, AbortSignal, process:{env:mode.startsWith('make') ? {
+      MAKE_REFUND_URL:'https://hook.eu1.make.com/'+'a'.repeat(32),MAKE_REFUND_KEY:'z'.repeat(32)
+    }:{}},
+    fetch:async (url,options)=>{
+      assert.equal(options.headers['x-make-apikey'],'z'.repeat(32));
+      assert.equal(options.headers['x-client-secret'],undefined);
+      posts.push(JSON.parse(options.body));
+      return {status:200};
+    }
   });
   return {posts, handler: exports.handler};
 }
@@ -63,4 +72,12 @@ test('production does not simulate refunds', async () => {
   const {handler, posts} = fixture('new', 'production');
   assert.equal((await handler(event)).status, 200);
   assert.equal(posts[0].refund_note, 'Lake Town Turf booking cancellation');
+});
+test('Make must be independently verified and sandbox only', async () => {
+  for(const [mode,env,status,count] of [['make','sandbox',200,1],['make-unverified','sandbox',503,1],['make','production',503,0]]) {
+    const {handler,posts}=fixture(mode,env);
+    assert.equal((await handler(event)).status,status);
+    assert.equal(posts.length,count);
+    if(count) assert.equal(posts[0].refund_amount,200);
+  }
 });
