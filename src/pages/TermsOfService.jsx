@@ -6,40 +6,40 @@ export default function TermsOfService() {
     <div className="min-h-screen bg-neutral-950 text-white p-8 md:p-16">
       <div className="max-w-3xl mx-auto">
         <div className="flex items-center space-x-4 mb-8">
-          <FileText className="w-10 h-10 text-blue-500" />
+          <FileText className="w-10 h-10 text-emerald-500" />
           <h1 className="text-4xl font-bold">Terms of Service</h1>
         </div>
-        <div className="space-y-6 text-neutral-300">
-          <p><strong>Last Updated: June 2026</strong></p>
-          <p>By accessing or using the Lake Town Turf app, you agree to be bound by these Terms of Service. If you do not agree to these terms, please do not use the app.</p>
-          
-          <h2 className="text-2xl font-semibold text-white mt-8 mb-4">1. Turf Booking Rules</h2>
-          <ul className="list-disc pl-6 space-y-2">
-            <li>Bookings are subject to availability. Society members receive priority and discounted rates compared to outsiders.</li>
-            <li>You must present your booking confirmation (via the app) to the turf manager upon arrival.</li>
-            <li>The administration reserves the right to cancel bookings in case of unforeseen maintenance, bad weather, or tournaments. In such cases, full refunds will be issued.</li>
-          </ul>
-
-          <h2 className="text-2xl font-semibold text-white mt-8 mb-4">2. Payments & Refunds</h2>
-          <ul className="list-disc pl-6 space-y-2">
-            <li>All payments are processed securely via Razorpay.</li>
-            <li>If you cancel your booking at least 24 hours in advance, you are eligible for a refund, subject to administrative deductions.</li>
-            <li>No refunds are provided for no-shows or cancellations within 24 hours of the slot.</li>
-          </ul>
-
-          <h2 className="text-2xl font-semibold text-white mt-8 mb-4">3. User Conduct</h2>
-          <p>Users must maintain decorum on the turf. The administration holds the right to terminate accounts and ban individuals who:</p>
-          <ul className="list-disc pl-6 space-y-2">
-            <li>Damage turf property.</li>
-            <li>Engage in abusive behavior.</li>
-            <li>Use the app to book slots fraudulently.</li>
-          </ul>
-
-          <h2 className="text-2xl font-semibold text-white mt-8 mb-4">4. Liability Disclaimer</h2>
-          <p>Lake Town Turf and its administrators are not liable for any personal injury, loss, or damage to belongings that occur on the premises. Use of the turf is at your own risk. Furthermore, we are not liable for any app outages or booking failures caused by third-party services.</p>
-
-          <h2 className="text-2xl font-semibold text-white mt-8 mb-4">5. Amendments</h2>
-          <p>We reserve the right to update these Terms of Service at any time. Continued use of the app signifies your acceptance of any changes.</p>
+        <p className="text-emerald-400 text-sm">Updated 30 December 2026</p>
+        <p className="mt-3 mb-6 text-neutral-300">What to expect when you reserve a slot, pay, cancel or visit the turf.</p>
+        <div className="divide-y divide-neutral-800 rounded-3xl bg-neutral-900 px-6">
+          <section className="py-6">
+            <h2 className="text-xl font-semibold mb-2">Account and access</h2>
+            <p className="leading-relaxed text-neutral-300">By using Lake Town Turf you agree to these terms and the society’s turf rules. Provide accurate details, keep your account private and book only for authorised players. The office reviews eligibility and can restrict access for misuse.</p>
+          </section>
+          <section className="py-6">
+            <h2 className="text-xl font-semibold mb-2">Booking a slot</h2>
+            <p className="leading-relaxed text-neutral-300">Times are in Indian Standard Time. Check the date, time, guest passes and total including applicable fees before paying. Availability can change. A successful payment may still require office approval. Check Bookings for confirmation before visiting.</p>
+          </section>
+          <section className="py-6">
+            <h2 className="text-xl font-semibold mb-2">Payments</h2>
+            <p className="leading-relaxed text-neutral-300">Cashfree handles new payments. If money is deducted while confirmation is pending, check Bookings before paying again. Contact the office with the transaction reference if the status stays unresolved. Never share an OTP or PIN.</p>
+          </section>
+          <section className="py-6">
+            <h2 className="text-xl font-semibold mb-2">Cancellation window</h2>
+            <p className="leading-relaxed text-neutral-300">For eligible bookings, cancellation normally closes four hours before play. If later, the deadline is 15 minutes after booking, capped at the slot start. Cancel before the countdown ends in Bookings. No-shows do not qualify for a refund.</p>
+          </section>
+          <section className="py-6">
+            <h2 className="text-xl font-semibold mb-2">Refunds and closures</h2>
+            <p className="leading-relaxed text-neutral-300">For an eligible Cashfree cancellation, the app requests the paid amount back to the original payment method. A pending refund is still processing. Check Bookings for updates and contact the office if it fails. If the office cancels a booking for maintenance, weather or an event, the full refund policy applies. A closure notice alone does not confirm a refund.</p>
+          </section>
+          <section className="py-6">
+            <h2 className="text-xl font-semibold mb-2">At the turf</h2>
+            <p className="leading-relaxed text-neutral-300">Show your current booking receipt for QR verification. Do not alter receipts or use another person’s booking without permission. Follow staff instructions, supervise guests, protect belongings and report damage or unsafe conditions. Abuse, fraud or damage may result in loss of access.</p>
+          </section>
+          <section className="py-6">
+            <h2 className="text-xl font-semibold mb-2">Questions and changes</h2>
+            <p className="leading-relaxed text-neutral-300">Use Profile → Contact office for help with a booking or dispute. You can also visit the society office. Review the latest terms before booking. These terms do not limit rights that cannot be excluded by law.</p>
+          </section>
         </div>
       </div>
     </div>
