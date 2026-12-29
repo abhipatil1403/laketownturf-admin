@@ -89,6 +89,9 @@ exports.handler = async (event) => {
           JSON.stringify((old.guests || []).map(g => g.name)) === JSON.stringify(safeGuests.map(g => g.name)) &&
           JSON.stringify((old.players || []).map(p => [p.name,p.blockNo,p.flatNo])) === JSON.stringify(safePlayers.map(p => [p.name,p.blockNo,p.flatNo]));
         if (!same) return json(409, {error:'An earlier checkout is still active for this time.'});
+        if (old.lockTimestamp !== lock.get('timestamp')) {
+          tx.update(orders.doc(doc.id), {lockTimestamp:lock.get('timestamp')});
+        }
         return {resume:doc.id, session:old.paymentSessionId};
       }
       if (recent.length >= 5) return json(429, {error:'Too many new checkouts. Please wait one minute.'});
@@ -96,7 +99,7 @@ exports.handler = async (event) => {
       tx.create(orderRef, {
         uid:actor.uid, slotId, slot:{slotId,date,startTime,endTime:slot.endTime},
         players:safePlayers, guests:safeGuests, pricing, amount:expectedAmount,
-        cashfreeEnvironment:environment, status:'creating', createdAt:now
+        cashfreeEnvironment:environment, lockTimestamp:lock.get('timestamp'), status:'creating', createdAt:now
       });
       return null;
     });

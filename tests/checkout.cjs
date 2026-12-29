@@ -4,6 +4,7 @@ const source = require('node:fs').readFileSync(require.resolve('../netlify/funct
 const slotId = '2099-05-04-19:00';
 
 function fixture(attempts = []) {
+  let uid = 'u';
   const docs = new Map([
     ['users/u', {status:'active',phone:'9999999999'}],
     ['settings/general',{pricing:{gatewayPercent:0}}],
@@ -21,18 +22,23 @@ function fixture(attempts = []) {
       where: () => ({get:async()=>({docs:[...docs.keys()].filter(k=>k.startsWith(name+'/')).map(snap)})})
     }),
     runTransaction(fn) {
-      const result = tail.then(()=>fn({get:r=>r.get(), set:(r,v)=>docs.set(r.key,v),create:(r,v)=>docs.set(r.key,v)}));
+      const result = tail.then(()=>fn({get:r=>r.get(), update:(r,v)=>Object.assign(docs.get(r.key),v), delete:r=>docs.delete(r.key), set:(r,v)=>docs.set(r.key,v),create:(r,v)=>docs.set(r.key,v)}));
       tail = result.then(()=>{});
       return result;
     }
   };
   const gateway = {status:'ACTIVE', attempts:[]};
   const mock = {
-    authenticate: async()=>({db,uid:'u'}), cashfreeConfig:()=>({env:'sandbox'}),
+    authenticate: async()=>({db,uid}), cashfreeConfig:()=>({env:'sandbox'}),
     json:(status,body)=>({status,body}),
     cashfreeRequest: async (path,opts)=>{
       if (!opts) return path.endsWith('/payments') ? gateway.attempts :
         {order_id:path.split('/').pop(), order_status:gateway.status, order_amount:200, order_currency:'INR'};
+      if (opts.method==='PATCH') {
+        assert.deepEqual(JSON.parse(opts.body),{order_status:'TERMINATED'});
+        gateway.status=gateway.termination || 'TERMINATED';
+        return {order_id:path.split('/').pop(),order_status:gateway.status};
+      }
       calls++;
       await new Promise(resolve=>setImmediate(resolve));
       return {order_id:JSON.parse(opts.body).order_id,payment_session_id:'session'};
@@ -41,7 +47,14 @@ function fixture(attempts = []) {
   const out = {};
   new Function('require','exports',source)(name=>name==='crypto'?require('crypto'):name==='./_schedule'?
     {scheduledSlot:()=>({date:slotId.slice(0,10),startTime:'19:00',endTime:'20:00',price:200})}:mock,out);
-  return {docs,gateway,calls:()=>calls,send:(extra={})=>out.handler({httpMethod:'POST',body:JSON.stringify({slotId,amount:200,...extra})})};
+  return {docs,gateway,
+    claim(id) {
+      uid=id;
+      docs.set('users/'+id,docs.get('users/u'));
+      docs.set('locks/'+slotId,{uid:id,timestamp:Date.now()+1});
+    },
+    release:(id,owner)=>require('../netlify/functions/_checkoutRelease.cjs').releaseCheckout(db,id,mock.cashfreeRequest,'sandbox',owner),
+    calls:()=>calls,send:(extra={})=>out.handler({httpMethod:'POST',body:JSON.stringify({slotId,amount:200,...extra})})};
 }
 
 test('concurrent checkout requests create only one payment session and retry reuses it', async()=>{
@@ -91,5 +104,55 @@ for (const status of ['PENDING','SUCCESS','UNKNOWN','PAID']) {
     else f.gateway.attempts.push({payment_status:status});
     assert.equal((await f.send()).status,409);
     assert.equal(f.calls(),1);
+  });
+}
+
+for (const state of ['FAILED','USER_DROPPED','NOT_ATTEMPTED']) {
+  test(state+' releases immediately and allows a different player to pay',async()=>{
+    const f=fixture();
+    const id=(await f.send()).body.order_id;
+    if(state!=='NOT_ATTEMPTED') f.gateway.attempts=[{payment_status:state}];
+    assert.equal(await f.release(id, state==='FAILED' ? null : 'u'),'released');
+    assert.equal(f.docs.has('locks/'+slotId),false);
+    f.claim('second');
+    const second=await f.send();
+    assert.equal(second.status,200);
+    assert.notEqual(second.body.order_id,id);
+    assert.equal(await f.release(id),'released');
+    assert.equal(f.docs.get('locks/'+slotId).uid,'second');
+  });
+}
+test('a fresh retry can start immediately after termination',async()=>{
+  const f=fixture();
+  const id=(await f.send()).body.order_id;
+  assert.equal(await f.release(id,'u'),'released');
+  f.claim('u');
+  const next=await f.send();
+  assert.equal(next.status,200);
+  assert.notEqual(next.body.order_id,id);
+});
+test('wrong account cannot terminate a checkout',async()=>{
+  const f=fixture();
+  const id=(await f.send()).body.order_id;
+  assert.equal(await f.release(id,'other'),'missing');
+  assert.equal(f.gateway.status,'ACTIVE');
+});
+test('late release preserves a newer reservation by the same member',async()=>{
+  const f=fixture();
+  const id=(await f.send()).body.order_id;
+  f.claim('u');
+  assert.equal(await f.release(id),'released');
+  assert.ok(f.docs.has('locks/'+slotId));
+});
+for (const state of ['PENDING','SUCCESS','PAID','TERMINATION_REQUESTED','UNKNOWN']) {
+  test(state+' keeps the reservation until safe',async()=>{
+    const f=fixture();
+    const id=(await f.send()).body.order_id;
+    if(state==='PAID') f.gateway.status=state;
+    else if(state==='TERMINATION_REQUESTED') f.gateway.termination=state;
+    else f.gateway.attempts=[{payment_status:'FAILED'},{payment_status:state}];
+    assert.notEqual(await f.release(id,'u'),'released');
+    assert.ok(f.docs.has('locks/'+slotId));
+    assert.equal(f.docs.get('cashfree_orders/'+id).status,'created');
   });
 }

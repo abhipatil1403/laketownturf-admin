@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const { firebaseAdmin, cashfreeRequest, finalizeCashfreePayment, json } = require('./_cashfree');
+const { firebaseAdmin, cashfreeConfig, cashfreeRequest, finalizeCashfreePayment, json } = require('./_cashfree');
 
 exports.handler = async (event) => {
   if (event.httpMethod !== 'POST') return json(405, { error: 'Method not allowed' });
@@ -22,7 +22,12 @@ exports.handler = async (event) => {
       await require('./_refundSync.cjs').sync(firebaseAdmin().db, orderId);
       return json(200, { received: true });
     }
-    if (['FAILED','USER_DROPPED'].includes(payload.data?.payment?.payment_status)) return json(200, {received:true});
+    if (['FAILED','USER_DROPPED'].includes(payload.data?.payment?.payment_status)) {
+      const {releaseCheckout} = require('./_checkoutRelease.cjs');
+      const status = await releaseCheckout(firebaseAdmin().db, orderId, cashfreeRequest, cashfreeConfig().env);
+      if (status === 'waiting') return json(503, {received:false});
+      if (status !== 'paid') return json(200, {received:true});
+    }
     const cfOrder = await cashfreeRequest(`/orders/${encodeURIComponent(orderId)}`);
     const payments = await cashfreeRequest(`/orders/${encodeURIComponent(orderId)}/payments`);
     await finalizeCashfreePayment(firebaseAdmin().db, orderId, cfOrder, payments);
