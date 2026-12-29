@@ -22,13 +22,36 @@ async function sync(db,id) {
   if (!order.exists || order.get('cashfreeEnvironment')!==cashfreeConfig().env) return;
   const list=await cashfreeRequest('/orders/'+id+'/refunds');
   if (!Array.isArray(list) || list.length!==1) return;
-  await db.runTransaction(async tx=>{
+  const alert = await db.runTransaction(async tx=>{
     const snap=await tx.get(db.collection('bookings').where('cashfreeOrderId','==',id).limit(2));
     if (snap.size!==1) return;
     const doc=snap.docs[0], b=doc.data();
     if (b.uid!==order.get('uid') || Number(b.amount)!==Number(order.get('amount'))) return;
     const patch=details(list[0],b);
     if (patch && Object.keys(patch).some(k=>patch[k]!==b[k])) tx.update(doc.ref,{...patch,refundUpdatedAt:Date.now()});
+    return refundAlert(b,patch);
   });
+  if (alert) {
+    try {
+      const token=(await db.collection('users').doc(order.get('uid')).get()).get('fcmToken');
+      if (token) await require('firebase-admin/messaging').getMessaging().send({token,...alert});
+    } catch (error) {
+      console.error('Refund notification failed',error.code);
+    }
+  }
 }
-module.exports={details,sync};
+
+function refundAlert(b,patch) {
+  if (!patch || b.status!=='cancelled' || b.paymentStatus!=='refund_pending' ||
+      !['refunded','refund_failed'].includes(patch.paymentStatus)) return null;
+  const success=patch.paymentStatus==='refunded';
+  return {
+    notification:{
+      title:success?'Refund processed':'Refund needs attention',
+      body:success?'Your refund has been processed. Tap for booking details.':
+        'Your refund could not be completed. Please contact the office.'
+    },
+    data:{kind:patch.paymentStatus,link:'laketownturf://bookings?bookingId='+encodeURIComponent(b.bookingId)}
+  };
+}
+module.exports={details,sync,refundAlert};

@@ -93,3 +93,17 @@ test('refund updates require a matching full INR refund and cannot undo success'
     assert.equal(details({...r,...patch},b),null);
   }
 });
+
+test('refund alerts are limited to cancelled bookings changing from pending to a final status',()=>{
+  const {refundAlert}=require('../netlify/functions/_refundSync.cjs');
+  const b={status:'cancelled',bookingId:'test booking',paymentStatus:'refund_pending'};
+  for(const paymentStatus of ['refunded','refund_failed']){
+    const alert=refundAlert(b,{paymentStatus});
+    assert.equal(alert.data.link,'laketownturf://bookings?bookingId=test%20booking');
+    assert.equal(alert.data.kind,paymentStatus);
+    assert.equal(refundAlert({...b,paymentStatus},{paymentStatus}),null);
+    assert.equal(refundAlert({...b,status:'confirmed'},{paymentStatus}),null);
+  }
+  assert.equal(refundAlert(b,{paymentStatus:'refund_pending'}),null);
+  assert.equal(refundAlert(b,null),null);
+});
