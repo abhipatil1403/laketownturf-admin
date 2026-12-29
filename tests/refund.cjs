@@ -17,6 +17,16 @@ function fixture(mode, env = 'sandbox') {
     json: (status, body) => ({status, body}), cashfreeConfig: () => ({env}),
     cashfreeRequest: async (path, options) => {
       if (mode === 'blocked') throw new Error('The IP address is not on the whitelist');
+      if (!options && path.endsWith('/refunds')) {
+        const record = {order_id:order, refund_amount:200, refund_status:'SUCCESS', refund_id:'dashboard'};
+        if (mode === 'dashboard') return [record];
+        if (mode === 'wrong') return [{...record, order_id:'another'}];
+        if (mode === 'pending') return [{...record, refund_status:'PENDING'}];
+        if (mode === 'small') return [{...record, refund_amount:10}];
+        if (mode === 'multiple') return [record,record];
+        if (mode === 'existing') return [{...record,refund_id:'ltt_'+require('crypto').createHash('sha256').update('lake-town-turf-refund:'+order).digest('hex').slice(0,32)}];
+        return [];
+      }
       if (options) posts.push(JSON.parse(options.body));
       if (!options && mode !== 'existing' && !posts.length) throw Object.assign(new Error(), {status: 404});
       if (options && mode === 'timeout') throw new Error('timeout');
@@ -33,6 +43,7 @@ function fixture(mode, env = 'sandbox') {
 }
 
 for (const [mode, status, count] of [['new',200,1], ['existing',200,0], ['timeout',200,1],
+  ['dashboard',200,0], ['wrong',409,0], ['pending',409,0], ['small',409,0], ['multiple',409,0],
   ['failed',409,1], ['partial',409,1], ['other',403,0]]) {
   test(mode, async () => {
     const {posts, handler} = fixture(mode);

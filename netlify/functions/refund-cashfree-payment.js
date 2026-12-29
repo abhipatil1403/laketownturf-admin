@@ -38,7 +38,20 @@ exports.handler = async (event) => {
         throw err;
       }
     };
-    let response = await lookup();
+    // Dashboard refunds have their own IDs. Never submit a second refund
+    // against a partially refunded or ambiguous payment.
+    const refunds = await cashfreeRequest(path);
+    if (!Array.isArray(refunds) || refunds.length > 1) return json(409, {reason:'review'});
+    let response = refunds[0];
+    if (response && response.refund_id !== refundId) {
+      if (response.order_id !== orderId || Number(response.refund_amount) !== amount ||
+          response.refund_status !== 'SUCCESS' || !response.refund_id ||
+          (response.refund_currency && response.refund_currency !== 'INR')) {
+        return json(409, {reason:'review'});
+      }
+      return json(200, {refund_id:response.refund_id, refund_status:'SUCCESS'});
+    }
+    if (refunds.length && !response) return json(409, {reason:'review'});
     if (!response) {
       if (!Number.isFinite(deadline) || Date.now() >= deadline) {
         const user = await actor.db.collection('users').doc(actor.uid).get();
