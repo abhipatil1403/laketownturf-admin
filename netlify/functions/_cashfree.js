@@ -17,7 +17,12 @@ async function authenticate(event, requireAdmin = false) {
   const match = /^Bearer\s+(.+)$/i.exec(header);
   if (!match) return null;
   const { auth, db } = firebaseAdmin();
-  const decoded = await auth.verifyIdToken(match[1]);
+  let decoded;
+  try { decoded = await auth.verifyIdToken(match[1]); }
+  catch (error) {
+    if (['auth/id-token-expired','auth/id-token-revoked','auth/invalid-id-token','auth/argument-error'].includes(error.code)) return null;
+    throw error;
+  }
   if (requireAdmin) {
     const user = await db.collection('users').doc(decoded.uid).get();
     if (user.get('role') !== 'admin') return null;

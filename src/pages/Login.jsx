@@ -1,8 +1,6 @@
 import React, { useState } from 'react';
 import { signInWithEmailAndPassword } from 'firebase/auth';
-import { auth, db } from '../firebase';
-import { useNavigate } from 'react-router-dom';
-import { doc, getDoc } from 'firebase/firestore';
+import { auth } from '../firebase';
 import { Eye, EyeOff, ArrowRight } from 'lucide-react';
 
 export default function Login() {
@@ -11,30 +9,23 @@ export default function Login() {
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [visible, setVisible] = useState(false);
-  const navigate = useNavigate();
+  const submitting = React.useRef(false);
 
   const handleLogin = async (e) => {
     e.preventDefault();
+    if (submitting.current) return;
+    if (!navigator.onLine) return setError('Reconnect to sign in.');
+    submitting.current = true;
     setIsLoading(true);
     setError('');
-    
     try {
-      const result = await signInWithEmailAndPassword(auth, email, password);
-      const user = result.user;
-      
-      const userDocRef = doc(db, 'users', user.uid);
-      const userDoc = await getDoc(userDocRef);
-      
-      if (!userDoc.exists() || userDoc.data().role !== 'admin') {
-        setError('Access Denied. You do not have admin privileges.');
-        auth.signOut();
-      } else {
-        navigate('/users');
-      }
+      // App owns the single live role check and redirects after verification.
+      await signInWithEmailAndPassword(auth, email.trim(), password);
     } catch (err) {
-      console.error(err);
-      setError('Invalid email or password.');
+      setError(err.code === 'auth/network-request-failed' ? 'Connection failed. Please retry.' :
+        err.code === 'auth/too-many-requests' ? 'Too many attempts. Please try again later.' : 'Invalid email or password.');
     } finally {
+      submitting.current = false;
       setIsLoading(false);
     }
   };
