@@ -48,7 +48,7 @@ const handler = async (event) => {
     
     bookingsSnapshot.forEach(doc => {
       const booking = doc.data();
-      if (!['confirmed', 'CONFIRMED'].includes(booking.status)) return;
+      if (booking.refundInProgress || booking.paymentStatus?.startsWith('refund') || !['confirmed', 'CONFIRMED'].includes(booking.status)) return;
       
       const remindersSent = booking.remindersSent || {};
       

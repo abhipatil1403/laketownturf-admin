@@ -6,6 +6,11 @@ import { auth, db } from '../firebase';
 import { Calendar, Search, AlertTriangle, IndianRupee, Users, CheckCircle, XCircle, CreditCard, Copy, Download } from 'lucide-react';
 import { format, parseISO, isBefore, startOfToday } from 'date-fns';
 
+function needsReview(b) {
+  return (b.status === 'cancelled' && ['paid','refund_failed'].includes(b.paymentStatus)) ||
+    (b.status === 'pending_verification' && Date.parse(b.date + 'T' + b.endTime + ':00+05:30') < Date.now());
+}
+
 export default function BookingsPage() {
   const location = useLocation();
   const [bookings, setBookings] = useState([]);
@@ -66,7 +71,10 @@ export default function BookingsPage() {
     const unsubscribeBookings = onSnapshot(bookingsQ, (bookingsSnap) => {
       const bList = [];
       bookingsSnap.forEach(doc => {
-        bList.push({ id: doc.id, ...doc.data() });
+        const b = doc.data();
+        if (b.refundStatus === 'SUCCESS' && b.amount > 0 && Number(b.refundAmount) === Number(b.amount)) b.paymentStatus = 'refunded';
+        if (['refunded','refund_pending'].includes(b.paymentStatus)) b.status = 'cancelled';
+        bList.push({ ...b, id: doc.id });
       });
       setBookings(bList);
       setIsLoading(false);
@@ -159,7 +167,7 @@ export default function BookingsPage() {
         await runTransaction(db,async tx=>{
           const ref=doc(db,'bookings',bookingId);
           const current=(await tx.get(ref)).data();
-          if(!current || current.status!==booking.status || current.uid!==booking.uid ||
+          if(!current || current.refundInProgress || current.status!==booking.status || current.uid!==booking.uid ||
              current.timestamp!==booking.timestamp || current.cashfreeOrderId!==booking.cashfreeOrderId ||
              current.status==='cancelled' || ['refund_pending','refunded'].includes(current.paymentStatus))
             throw new Error('Booking changed');
@@ -240,6 +248,8 @@ export default function BookingsPage() {
     const today = startOfToday();
     if (filter === 'cancelled') {
       filtered = filtered.filter(b => b.status === 'cancelled');
+    } else if (filter === 'review') {
+      filtered = filtered.filter(needsReview);
     } else if (filter === 'refunds') {
       filtered = filtered.filter(b => ['refund_failed','refund_pending'].includes(b.paymentStatus));
     } else if (filter === 'pending_verification') {
@@ -324,6 +334,11 @@ export default function BookingsPage() {
       )}
 
       <FinanceReview />
+      {bookings.some(needsReview) && (
+        <button type="button" className="text-amberCTA underline" onClick={() => setFilter('review')}>
+          Review {bookings.filter(needsReview).length} unresolved bookings
+        </button>
+      )}
       {/* Controls */}
       <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
         <div className="flex flex-wrap bg-darkNavySurface border border-cardBorder rounded-lg p-1 gap-1">
@@ -595,7 +610,9 @@ export default function BookingsPage() {
                             )}
                             
                             {/* Verification Actions */}
-                            {booking.status === 'pending_verification' && (
+                            {needsReview(booking) && <p>Check payment history and attendance with the office before taking action.</p>}
+                            {booking.refundInProgress && <span>Refund being verified</span>}
+                            {!booking.refundInProgress && booking.status === 'pending_verification' && (
                               <div className="mt-8 pt-4 border-t border-cardBorder flex justify-end space-x-4">
                                 <button
                                   onClick={() => {
@@ -620,7 +637,7 @@ export default function BookingsPage() {
                               </div>
                             )}
                             
-                            {booking.status === 'confirmed' && (
+                            {!booking.refundInProgress && booking.status === 'confirmed' && (
                               <div className="mt-8 pt-4 border-t border-cardBorder flex justify-end">
                                 <button
                                   onClick={() => {

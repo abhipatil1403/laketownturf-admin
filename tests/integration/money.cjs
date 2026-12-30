@@ -23,9 +23,11 @@ Object.assign(process.env,{CASHFREE_ENV:'sandbox',CASHFREE_CLIENT_ID:'fixture',C
   await db.doc('waitlists/test').set({date:slot.date,uids:['member','next']});
   const claims=await Promise.all([1,2].map(()=>claim(db,snap,id,'r1','member','')));
   assert.equal(claims.filter(Boolean).length,1);
+  assert.equal((await booking.get()).get('refundInProgress'),true);
   const refund={refund_id:'r1',order_id:id,refund_amount:250,refund_currency:'INR',refund_status:'PENDING'};
   assert.equal((await commitRefund(db,id,verified,refund)).accepted,true);
   assert.equal((await booking.get()).get('status'),'cancelled');
+  assert.equal((await booking.get()).get('refundInProgress'),false);
   assert.equal((await taken.get()).exists,false);
   assert.deepEqual((await db.doc('opening_jobs/'+id).get()).get('uids'),['next']);
   await db.doc('bookings/archive').set({...((await booking.get()).data()),bookingId:'archive'});
@@ -36,6 +38,12 @@ Object.assign(process.env,{CASHFREE_ENV:'sandbox',CASHFREE_CLIENT_ID:'fixture',C
   assert.equal((await db.doc('bookings/archive').get()).get('paymentStatus'),'refunded');
   assert.equal((await taken.get()).exists,true);
   assert.equal((await booking.get()).get('uid'),'next');
+  const old=db.doc('bookings/archive');
+  await old.update({status:'confirmed'});
+  await commitRefund(db,id,verified,{...refund,refund_status:'SUCCESS'});
+  assert.equal((await old.get()).get('status'),'cancelled');
+  assert.equal((await taken.get()).exists,true);
+  assert.equal(await claim(db,await old.get(),id,'r2','member',''),false);
   const late='ltt_'+'b'.repeat(32);
   const lateRef=db.doc('cashfree_orders/'+late);
   await lateRef.set(order);

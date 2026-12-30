@@ -21,9 +21,10 @@ async function claim(db,booking,id,refundId,actor,reason) {
   const ref=db.collection('refund_attempts').doc(id);
   return db.runTransaction(async tx=>{
     const [prior,current]=await Promise.all([tx.get(ref),tx.get(booking.ref)]);
-    if(prior.exists || !current.exists || current.get('cashfreeOrderId')!==id ||
+    if(prior.exists || !current.exists || current.get('paymentStatus')!=='paid' || current.get('cashfreeOrderId')!==id ||
         current.get('uid')!==booking.get('uid') || current.get('amount')!==booking.get('amount') ||
         !['confirmed','pending_verification'].includes(current.get('status'))) return false;
+    tx.update(current.ref,{refundInProgress:true});
     tx.create(ref,{orderId:id,refundId,uid:booking.get('uid'),amount:booking.get('amount'),
       requestedBy:actor,reason,createdAt:Date.now(),state:'requested'});
     return true;
@@ -37,6 +38,7 @@ async function commitRefund(db,id,order,r,reason='') {
       tx.get(db.collection('bookings').where('cashfreeOrderId','==',id).limit(2)),tx.get(ref)]);
     const doc=snap.docs[0], b=doc?.data();
     const patch=b && details(r,b);
+    if(snap.size===1 && b.paymentStatus==='refunded' && r?.refund_status!=='SUCCESS') return null;
     if(snap.size!==1 || !patch || b.uid!==order.get('uid') || Number(b.amount)!==Number(order.get('amount')) ||
        (attempt.exists && attempt.get('refundId')!==r.refund_id && r.refund_status!=='SUCCESS')) {
       if(attempt.get('state')!=='refunded') tx.set(ref,{state:'review',orderId:id,uid:order.get('uid'),
@@ -44,6 +46,7 @@ async function commitRefund(db,id,order,r,reason='') {
       return null;
     }
     const accepted=patch.paymentStatus!=='refund_failed';
+    if(b.refundInProgress) patch.refundInProgress=false;
     const release=accepted && b.status!=='cancelled';
     if(release) {
       await queueOpening(db,tx,doc,id);
@@ -52,6 +55,7 @@ async function commitRefund(db,id,order,r,reason='') {
       patch.cancelledByOffice=!!attempt.get('requestedBy') && attempt.get('requestedBy')!==b.uid;
       patch.cancellationReason=attempt.get('reason') || reason || 'Payment refunded';
     }
+    if(!accepted && b.status!=='cancelled' && b.refundInProgress) tx.update(doc.ref,{refundInProgress:false});
     if(accepted || b.status==='cancelled') {
       if(Object.keys(patch).some(k=>patch[k]!==b[k])) tx.update(doc.ref,{...patch,refundUpdatedAt:Date.now()});
     }

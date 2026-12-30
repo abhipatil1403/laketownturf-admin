@@ -6,7 +6,7 @@ const source = require('node:fs').readFileSync(route, 'utf8');
 const event = { httpMethod: 'POST', body: JSON.stringify({order_id: order}) };
 
 function fixture(mode, env = 'sandbox') {
-  const data = {uid: 'owner', amount: 200, cashfreeEnvironment: env, slotId: 'slot',
+  const data = {uid: 'owner', amount: 200, paymentStatus:'paid', cashfreeEnvironment: env, slotId: 'slot',
     cashfreeOrderId: order, date: '2099-01-01', startTime: '19:00', timestamp: Date.now()};
   const db = {collection: name => ({doc: () => ({get: async () => ({
     exists: true, data:()=>data, ref:{update:async()=>{}}, get: key => key === 'status' ? (name === 'bookings' ? 'confirmed' : 'verified') : data[key],
