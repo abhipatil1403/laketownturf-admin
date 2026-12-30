@@ -11,6 +11,15 @@ function fixture(mode, env = 'sandbox') {
   const db = {collection: name => ({doc: () => ({get: async () => ({
     exists: true, data:()=>data, ref:{update:async()=>{}}, get: key => key === 'status' ? (name === 'bookings' ? 'confirmed' : 'verified') : data[key],
   })})})};
+  db.runTransaction=fn=>fn({
+    get:async ref=>ref.kind==='attempt' ? {exists:false,get:()=>undefined} :
+      ref.kind==='query' ? {size:1,docs:[{id:'booking_slot',data:()=>data,ref:{}}]} :
+      ref.kind==='waitlists' ? {exists:false} : db.collection('bookings').doc().get(),
+    create(){},update(){},set(){},delete(){}
+  });
+  const collection=db.collection;
+  db.collection=name=>({...collection(name),where:()=>({limit:()=>({kind:'query'})}),
+    doc:()=>({...collection(name).doc(),kind:name==='refund_attempts'?'attempt':name})});
   const posts = [];
   const gateway = {
     authenticate: async () => ({uid: mode === 'other' ? 'other' : 'owner', db}),
@@ -37,7 +46,7 @@ function fixture(mode, env = 'sandbox') {
   };
   const exports = {};
   require('node:vm').runInNewContext(source, {
-    exports, require: name => name === './_cashfree' ? gateway : name === './_refundSync.cjs' ? require('../netlify/functions/_refundSync.cjs') : require(name), console,
+    exports, require: name => name === './_openings.cjs' ? {deliver:async()=>{}} : name === './_cashfree' ? gateway : name === './_refundSync.cjs' ? require('../netlify/functions/_refundSync.cjs') : require(name), console,
     URL, AbortSignal, process:{env:mode.startsWith('make') ? {
       MAKE_REFUND_URL:'https://hook.eu1.make.com/'+'a'.repeat(32),MAKE_REFUND_KEY:'z'.repeat(32)
     }:{}},

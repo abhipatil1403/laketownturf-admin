@@ -1,6 +1,7 @@
+import FinanceReview from './FinanceReview';
 import React, { useState, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
-import { collection, query, onSnapshot, doc, updateDoc, runTransaction, orderBy } from 'firebase/firestore';
+import { collection, query, onSnapshot, doc, runTransaction, orderBy } from 'firebase/firestore';
 import { auth, db } from '../firebase';
 import { Calendar, Search, AlertTriangle, IndianRupee, Users, CheckCircle, XCircle, CreditCard, Copy, Download } from 'lucide-react';
 import { format, parseISO, isBefore, startOfToday } from 'date-fns';
@@ -90,6 +91,13 @@ export default function BookingsPage() {
       }
       
       const booking = bookings.find(b => b.id === bookingId);
+      if (!booking) throw new Error('Booking no longer exists. Refresh the list.');
+      if (newStatus === 'confirmed' && (booking.status === 'cancelled' || booking.paymentStatus?.startsWith('refund'))) {
+        throw new Error('A cancelled or refunded booking cannot be approved.');
+      }
+      if (newStatus === 'cancelled' && booking.status === 'cancelled') {
+        throw new Error('This booking is already cancelled.');
+      }
 
       // Request the Cashfree refund through the admin-authenticated server endpoint.
       if (newStatus === 'cancelled' && booking?.cashfreeOrderId) {
@@ -98,7 +106,7 @@ export default function BookingsPage() {
           const res = await fetch('/.netlify/functions/refund-cashfree-payment', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
-            body: JSON.stringify({ order_id: booking.cashfreeOrderId }),
+            body: JSON.stringify({ order_id: booking.cashfreeOrderId, reason }),
           });
           if (!res.ok) throw new Error(`Refund API returned ${res.status}`);
           const refund = await res.json();
@@ -112,7 +120,7 @@ export default function BookingsPage() {
         try {
           const res = await fetch('/.netlify/functions/refund-razorpay-payment', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', Authorization: 'Bearer '+await auth.currentUser.getIdToken() },
             body: JSON.stringify({ 
               paymentId: booking.razorpayPaymentId, 
               amount: booking.amount 
@@ -122,13 +130,15 @@ export default function BookingsPage() {
           updateData.paymentStatus = 'refunded';
         } catch (err) {
           console.error("Refund failed", err);
-          alert("Failed to process automatic refund on Razorpay. Please refund manually in the Razorpay Dashboard.");
-          updateData.paymentStatus = 'refund_failed';
+          alert("Refund unconfirmed. Check the gateway before taking further action.");
+          return;
         }
       }
 
       let targetId = bookingId;
-      if (newStatus === 'cancelled' && bookingId.startsWith('booking_')) {
+      if (newStatus === 'cancelled' && (booking?.cashfreeOrderId || booking?.razorpayPaymentId)) {
+        // The server has already atomically recorded the cancellation.
+      } else if (newStatus === 'cancelled' && bookingId.startsWith('booking_')) {
         // Copy to a new auto-ID document to free up the "lock" document for the slot
         const cancelledRef = doc(collection(db, 'bookings'));
         targetId = cancelledRef.id;
@@ -146,7 +156,15 @@ export default function BookingsPage() {
           tx.delete(doc(db, 'slot_occupancy', bookingId));
         });
       } else {
-        await updateDoc(doc(db, 'bookings', bookingId), updateData);
+        await runTransaction(db,async tx=>{
+          const ref=doc(db,'bookings',bookingId);
+          const current=(await tx.get(ref)).data();
+          if(!current || current.status!==booking.status || current.uid!==booking.uid ||
+             current.timestamp!==booking.timestamp || current.cashfreeOrderId!==booking.cashfreeOrderId ||
+             current.status==='cancelled' || ['refund_pending','refunded'].includes(current.paymentStatus))
+            throw new Error('Booking changed');
+          tx.update(ref,updateData);
+        });
       }
       
       // Send Push Notification
@@ -176,7 +194,7 @@ export default function BookingsPage() {
       }
       
       // Notify Waitlist Users if cancelled
-      if (newStatus === 'cancelled' && booking?.slotId) {
+      if (newStatus === 'cancelled' && booking?.slotId && !booking.cashfreeOrderId && !booking.razorpayPaymentId) {
         fetch('/.netlify/functions/notify-waitlist', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: 'Bearer '+await auth.currentUser.getIdToken() },
@@ -266,15 +284,19 @@ export default function BookingsPage() {
       const user = usersMap[b.uid] || {};
       const row = [
         b.id,
-        `"${user.name || 'Unknown'}"`,
-        `"${user.flatNo || 'Unknown'}"`,
+        user.name || 'Unknown',
+        user.flatNo || 'Unknown',
         b.date,
         b.slotId,
         b.amount || 0,
         b.status,
         b.cashfreePaymentId || b.razorpayPaymentId || 'N/A'
       ];
-      csvRows.push(row.join(','));
+      csvRows.push(row.map(value => {
+        const raw = String(value ?? '');
+        const safe = /^\s*[=+@-]/.test(raw) ? "'" + raw : raw;
+        return '"' + safe.replaceAll('"','""') + '"';
+      }).join(','));
     });
     
     const csvString = csvRows.join('\n');
@@ -301,6 +323,7 @@ export default function BookingsPage() {
         </div>
       )}
 
+      <FinanceReview />
       {/* Controls */}
       <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
         <div className="flex flex-wrap bg-darkNavySurface border border-cardBorder rounded-lg p-1 gap-1">

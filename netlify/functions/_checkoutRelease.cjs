@@ -39,7 +39,7 @@ async function releaseCheckout(db, orderId, request, environment, owner = null) 
   return db.runTransaction(async tx => {
     const [fresh, lock] = await Promise.all([tx.get(ref), tx.get(lockRef)]);
     if (!fresh.exists || fresh.get('status') !== 'created') return fresh.get('status') || 'missing';
-    tx.update(ref, {status:'released', releasedAt:Date.now()});
+    tx.update(ref, {status:'released', releasedAt:Date.now(),checkPaymentAfter:null});
     // A delayed callback must never delete a later reservation, even for the same player.
     if (lock.exists && lock.get('uid') === order.uid &&
         (order.lockTimestamp != null ? lock.get('timestamp') === order.lockTimestamp :

@@ -43,8 +43,11 @@ exports.handler = async (event) => {
     } else if(action==='reset_profile') {
       await userRef.update(reset);
     } else {
-      const status=await removeData(db,auth,userId,action);
+      const status=await removeData(db,auth,userId,action,admin.uid);
       if(status!==200) return response(status,{error:'Resolve active bookings, checkouts and refunds before removing data.'});
+    }
+    if(!['clear_data','delete_account'].includes(action)){
+      await db.collection('account_audit').add({uid:userId,actor:admin.uid,mode:action,at:Date.now()});
     }
     const titles={disable_auth:'Sign-in disabled',enable_auth:'Sign-in restored',reset_profile:'Profile reset',
       clear_data:'Account data cleared',delete_account:'Account deleted'};

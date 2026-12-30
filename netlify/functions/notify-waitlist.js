@@ -1,7 +1,5 @@
-const { dateLabel, timeLabel } = require('./_notificationText.cjs');
 const { initializeApp, cert, getApps } = require('firebase-admin/app');
 const { getFirestore } = require('firebase-admin/firestore');
-const { getMessaging } = require('firebase-admin/messaging');
 
 if (getApps().length === 0) {
   const envVar = process.env.FIREBASE_SERVICE_ACCOUNT;
@@ -27,36 +25,28 @@ exports.handler = async (event) => {
     if (!slotId) return { statusCode: 400, headers, body: 'Missing slotId' };
 
     const db = getFirestore();
-    const messaging = getMessaging();
-    const settings = (await db.doc('settings/general').get()).data();
-    if (!endTime || require('./_schedule').scheduledSlot(settings,date,startTime)?.endTime !== endTime) return {statusCode:200,headers,body:'Closed day'};
-    const waitlistRef = db.collection('waitlists').doc(slotId);
-    const actor = await require('./_cashfree').authenticate(event);
-    if (!actor) return {statusCode:401,headers,body:'Unauthorized'};
-    const cancelled = await db.collection('bookings').where('slotId','==',slotId).get();
-    const admin = (await db.collection('users').doc(actor.uid).get()).get('role') === 'admin';
-    if (!cancelled.docs.some(d=>d.get('status')==='cancelled' && d.get('date')===date &&
-        d.get('startTime')===startTime && d.get('endTime')===endTime && (admin || d.get('uid')===actor.uid)))
-      return {statusCode:403,headers,body:'Cancellation required'};
-    const recipients = await db.runTransaction(async tx=>{
-      const list = await tx.get(waitlistRef);
-      if (!list.exists || list.get('date')!==date) return [];
-      const taken = await tx.get(db.collection('slot_occupancy').where('date','==',date));
-      if (taken.docs.some(d=>d.get('startTime')<endTime && d.get('endTime')>startTime)) return [];
-      tx.delete(waitlistRef);
-      return [...new Set(list.get('uids'))].filter(uid=>uid!==actor.uid && typeof uid==='string' && uid && !uid.includes('/'));
-    });
-    for (let i=0;i<recipients.length;i+=500) {
-      const users = await db.getAll(...recipients.slice(i,i+500).map(uid=>db.collection('users').doc(uid)));
-      const messages = users.filter(u=>u.get('status')==='active' && !u.get('authDisabled') && u.get('fcmToken'))
-        .map(u=>require('./_push.cjs').scoped(u.id,{token:u.get('fcmToken'),
-          notification:{title:'A slot opened up',body:dateLabel(date)+' · '+timeLabel(startTime)+' to '+timeLabel(endTime)+' IST. Tap to check availability.'},
-          data:{eventId:'slot_'+slotId,link:'laketownturf://home?date='+encodeURIComponent(date)+'&slotId='+encodeURIComponent(slotId)}}));
-      if(messages.length) await messaging.sendEach(messages);
+    const actor=await require('./_cashfree').authenticate(event);
+    if(!actor) return {statusCode:401,headers,body:'Unauthorized'};
+    // Cashfree releases already enqueue their own delivery. This path supports legacy office cancellations.
+    const admin=(await db.collection('users').doc(actor.uid).get()).get('role')==='admin';
+    if(admin){
+      const rows=await db.collection('bookings').where('slotId','==',slotId).get();
+      const row=rows.docs.find(d=>d.get('status')==='cancelled' && !d.get('cashfreeOrderId') && d.get('date')===date &&
+        d.get('startTime')===startTime && d.get('endTime')===endTime);
+      if(row){
+        const list=db.collection('waitlists').doc(slotId);
+        const job=db.collection('opening_jobs').doc('legacy_'+row.id);
+        await db.runTransaction(async tx=>{
+          const snap=await tx.get(list);
+          if(!snap.exists || snap.get('date')!==date) return;
+          const taken=await tx.get(db.collection('slot_occupancy').where('date','==',date));
+          if(taken.docs.some(d=>d.get('startTime')<endTime && d.get('endTime')>startTime)) return;
+          tx.set(job,{uids:snap.get('uids').filter(u=>u!==row.get('uid')),slotId,date,startTime,endTime,availableAt:Date.now(),tries:0});
+          tx.delete(list);
+        });
+        await require('./_openings.cjs').deliver(db,job.id);
+      }
     }
-    return { statusCode: 200, headers, body: JSON.stringify({ success: true }) };
-  } catch (error) {
-    console.error('Waitlist notification error:', error);
-    return { statusCode: 500, headers, body: JSON.stringify({ error: error.message }) };
-  }
+    return {statusCode:200,headers,body:'{}'};
+  } catch(e) {console.warn('Opening deferred',e.code);return {statusCode:503,headers,body:'Unavailable'};}
 };

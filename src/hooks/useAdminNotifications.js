@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { collection, onSnapshot, query } from 'firebase/firestore';
+import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import { db } from '../firebase';
 
 export function useAdminNotifications(isAdmin) {
@@ -19,7 +19,7 @@ export function useAdminNotifications(isAdmin) {
 
     const showNotification = (title, body) => {
       if (Notification.permission === 'granted') {
-        new Notification(title, { body, icon: '/vite.svg' });
+        new Notification(title, { body, icon: '/pitch.svg' });
       }
     };
 
@@ -27,7 +27,7 @@ export function useAdminNotifications(isAdmin) {
     let isInitialBookingsLoad = true;
 
     // Listen for new pending users
-    const usersQuery = query(collection(db, 'users'));
+    const usersQuery = query(collection(db, 'users'), where('status','==','pending'));
     const unsubscribeUsers = onSnapshot(usersQuery, (snapshot) => {
       if (isInitialUsersLoad) {
         isInitialUsersLoad = false;
@@ -45,17 +45,24 @@ export function useAdminNotifications(isAdmin) {
     });
 
     // Listen for new or cancelled bookings
-    const bookingsQuery = query(collection(db, 'bookings'));
+    const today = new Date(Date.now()+330*60000).toISOString().slice(0,10);
+    const statuses = new Map();
+    const bookingsQuery = query(collection(db, 'bookings'), where('date','>=',today));
     const unsubscribeBookings = onSnapshot(bookingsQuery, (snapshot) => {
       if (isInitialBookingsLoad) {
+        snapshot.docs.forEach(d=>statuses.set(d.id,d.get("status")));
         isInitialBookingsLoad = false;
         return;
       }
 
       snapshot.docChanges().forEach((change) => {
         const booking = change.doc.data();
+        if (change.type==='removed') { statuses.delete(change.doc.id); return; }
+        const prior=statuses.get(change.doc.id);
+        statuses.set(change.doc.id,booking.status);
+        if(prior===booking.status) return;
         
-        if (change.type === 'added') {
+        if (change.type === 'added' || prior==='cancelled') {
           if (booking.status === 'pending_verification') {
             showNotification('New Booking Request', `A new booking needs verification for ${booking.date}.`);
           } else if (booking.status === 'confirmed') {

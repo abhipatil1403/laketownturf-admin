@@ -107,8 +107,8 @@ export default function UsersPage() {
   };
 
   const actionCopy = {
-    delete_account: ['Delete account and all data?', 'This permanently removes the Firebase account, profile, bookings and waitlist entries.'],
-    clear_data: ['Clear user data?', 'This removes profile fields, bookings and waitlist entries, then returns the account to pending.'],
+    delete_account: ['Delete account and all data?', 'This removes the account, profile and booking history. Payment records are retained for reconciliation.'],
+    clear_data: ['Clear user data?', 'This clears profile details, booking history and waitlists. Payment records are retained. The member must complete their profile again.'],
     disable_auth: ['Disable sign-in?', 'The user will be unable to sign in until access is enabled again.'],
     enable_auth: ['Enable sign-in?', 'This allows the user to sign in again.'],
     reset_profile: ['Reset profile?', 'This clears the profile fields and returns the user to pending approval.'],

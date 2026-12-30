@@ -6,6 +6,7 @@ exports.handler = async (event) => {
   try {
     const actor = await authenticate(event);
     if (!actor) return json(401, { error: 'Sign in required' });
+    const reason=String(JSON.parse(event.body || '{}').reason || '').trim().slice(0,300);
     const orderId = String(JSON.parse(event.body || '{}').order_id || '');
     if (!/^ltt_[a-f0-9]{32}$/.test(orderId)) return json(400, { error: 'Invalid order' });
     const orderSnap = await actor.db.collection('cashfree_orders').doc(orderId).get();
@@ -21,7 +22,8 @@ exports.handler = async (event) => {
     }
     if (!booking.exists || booking.get('cashfreeOrderId') !== orderId ||
         booking.get('uid') !== orderSnap.get('uid') || Number(booking.get('amount')) !== amount ||
-        !['confirmed', 'pending_verification'].includes(booking.get('status'))) {
+        !['confirmed', 'pending_verification'].includes(booking.get('status')) ||
+        ['refunded', 'refund_pending'].includes(booking.get('paymentStatus'))) {
       return json(409, { reason: 'review' });
     }
     const start = Date.parse(booking.get('date') + 'T' + booking.get('startTime') + ':00+05:30');
@@ -41,12 +43,9 @@ exports.handler = async (event) => {
     // Dashboard refunds have their own IDs. Never submit a second refund
     // against a partially refunded or ambiguous payment.
     async function record(refund) {
-      const patch = require('./_refundSync.cjs').details(refund,booking.data());
-      if (!patch) return json(409,{reason:'review'});
-      // The client commits the cancellation and releases occupancy together.
-      // Do not override a newer webhook or a replacement booking.
-      await booking.ref.update({...patch,refundUpdatedAt:Date.now()}, {lastUpdateTime:booking.updateTime})
-        .catch(e=>console.error('Refund details write deferred',e.code));
+      const result=await require('./_refundSync.cjs').commitRefund(actor.db,orderId,orderSnap,refund,reason);
+      if(!result?.accepted) return json(409,{reason:'review'});
+      if(result.release) await require('./_openings.cjs').deliver(actor.db,orderId).catch(e=>console.warn('Opening queued',e.code));
       return json(200,{refund_id:refund.refund_id,refund_status:refund.refund_status});
     }
     const refunds = await cashfreeRequest(path);
@@ -66,6 +65,8 @@ exports.handler = async (event) => {
         const user = await actor.db.collection('users').doc(actor.uid).get();
         if (user.get('role') !== 'admin') return json(409, { reason: 'deadline' });
       }
+      if(!await require('./_refundSync.cjs').claim(actor.db,booking,orderId,refundId,actor.uid,reason))
+        return json(409,{reason:'checking'});
       try {
         if (process.env.MAKE_REFUND_URL || process.env.MAKE_REFUND_KEY) {
           const url = new URL(process.env.MAKE_REFUND_URL);
@@ -98,6 +99,8 @@ exports.handler = async (event) => {
     }
     if (response.refund_id !== refundId || response.order_id !== orderId ||
         Number(response.refund_amount) !== amount) return json(409, { reason: 'review' });
+    if (['FAILED','REJECTED','CANCELLED'].includes(response.refund_status))
+      await require('./_refundSync.cjs').commitRefund(actor.db,orderId,orderSnap,response);
     if (!['SUCCESS', 'PENDING', 'PENDING_APPROVAL', 'ONHOLD', 'ACTIVE'].includes(response.refund_status)) {
       return json(409, { reason: 'rejected' });
     }

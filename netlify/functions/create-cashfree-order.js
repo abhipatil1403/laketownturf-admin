@@ -64,6 +64,8 @@ exports.handler = async (event) => {
     const orderRef = orders.doc(orderId);
     const guard = db.collection('checkout_limits').doc(actor.uid);
     const environment = cashfreeConfig().env;
+    if ((body.environment ?? 'sandbox') !== environment)
+      return json(409,{error:'Checkout environment changed. Install the matching app version.'});
     // Serialize creation across devices. Never call the gateway inside a retried transaction.
     const decision = await db.runTransaction(async tx => {
       const [limit, lock, booking] = await Promise.all([
@@ -83,6 +85,7 @@ exports.handler = async (event) => {
       for (const doc of day.docs) {
         const old = doc.data();
         if (old.slot.startTime >= slot.endTime || old.slot.endTime <= startTime) continue;
+        if (old.paymentReview) return json(409,{error:'A payment is being reconciled for this time.'});
         if (old.status === 'creating' && now - old.createdAt < 90000)
           return json(409, {error:'Checkout is starting. Please wait a moment.'});
         if (old.status !== 'created' || now - old.createdAt >= 16 * 60000) continue;
@@ -102,7 +105,7 @@ exports.handler = async (event) => {
       tx.create(orderRef, {
         uid:actor.uid, slotId, slot:{slotId,date,startTime,endTime:slot.endTime},
         players:safePlayers, guests:safeGuests, pricing, amount:expectedAmount,
-        cashfreeEnvironment:environment, lockTimestamp:lock.get('timestamp'), status:'creating', createdAt:now
+        cashfreeEnvironment:environment, lockTimestamp:lock.get('timestamp'), status:'creating', createdAt:now, checkPaymentAfter:now+17*60000
       });
       return null;
     });

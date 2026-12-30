@@ -76,9 +76,17 @@ async function finalizeCashfreePayment(db, orderId, cfOrder, payments) {
   if (!orderSnap.exists) throw new Error('Cashfree order is not registered with this app');
   const order = orderSnap.data();
   if (order.status === 'verified' && order.receiptToken) return { order, paymentId: order.paymentId, receiptToken: order.receiptToken };
+  if (order.cashfreeEnvironment !== cashfreeConfig().env || cfOrder.order_id !== orderId)
+    throw new Error('Cashfree order or environment mismatch');
   const successful = Array.isArray(payments) ? payments.find((payment) => payment.payment_status === 'SUCCESS') : null;
-  if (cfOrder.order_status !== 'PAID' || Number(cfOrder.order_amount) !== Number(order.amount) || !successful?.cf_payment_id) {
+  if (cfOrder.order_status !== 'PAID' || !successful?.cf_payment_id) {
     throw new Error('Cashfree has not confirmed this payment');
+  }
+  if (Number(cfOrder.order_amount)!==Number(order.amount) || cfOrder.order_currency !== 'INR' || successful.payment_currency !== 'INR' ||
+      Number(successful.payment_amount)!==Number(order.amount) || successful.order_id!==orderId ||
+      payments.filter(p=>p.payment_status==='SUCCESS').length!==1) {
+    await flagPayment(db,orderRef,successful,'Amount, currency or transaction mismatch');
+    throw new Error('Payment needs reconciliation');
   }
   const receiptToken = crypto.randomBytes(32).toString('base64url');
   const bookingId = `booking_${order.slotId}`;
@@ -90,8 +98,18 @@ async function finalizeCashfreePayment(db, orderId, cfOrder, payments) {
     if (!freshOrder.exists) throw new Error('Payment order disappeared');
     if (freshOrder.get('status') === 'verified') return;
     if (bookingSnap.exists && bookingSnap.get('status') !== 'cancelled') throw new Error('Payment was received, but the slot already has a booking. Contact the office for reconciliation.');
-    if (!lockSnap.exists || lockSnap.get('uid') !== order.uid) throw new Error('Payment was received after the slot reservation expired. Contact the office for reconciliation.');
+    if (!lockSnap.exists || lockSnap.get('uid') !== order.uid || freshOrder.get('status')==='released') throw new Error('Payment was received after the slot reservation expired. Contact the office for reconciliation.');
     const { slotId, date, startTime, endTime } = order.slot;
+    const occupied = await tx.get(db.collection('slot_occupancy').where('date','==',date));
+    if(occupied.docs.some(d=>d.get('startTime')<endTime && d.get('endTime')>startTime))
+      throw new Error('Another booking overlaps this payment');
+    const settings=await tx.get(db.collection('settings').doc('general'));
+    if(require('./_schedule').scheduledSlot(settings.data(),date,startTime)?.endTime!==endTime ||
+        !(Date.parse(date+'T'+startTime+':00+05:30')>Date.now()))
+      throw new Error('Slot changed while payment was in progress');
+    const member=await tx.get(db.collection('users').doc(order.uid));
+    if(!member.exists || member.get('authDisabled') || member.get('status')!=='active')
+      throw new Error('Account changed during checkout');
     tx.set(db.collection('slot_occupancy').doc(bookingId), { slotId, date, startTime, endTime });
     if (bookingSnap.exists && bookingSnap.get('status') === 'cancelled') {
       const archive = db.collection('bookings').doc();
@@ -105,15 +123,25 @@ async function finalizeCashfreePayment(db, orderId, cfOrder, payments) {
       cashfreeOrderId: orderId, cashfreePaymentId: String(successful.cf_payment_id),
     });
     tx.create(receiptRef, { orderId, uid: order.uid, bookingId, createdAt: FieldValue.serverTimestamp() });
-    tx.update(orderRef, { status: 'verified', paymentId: String(successful.cf_payment_id), receiptToken, verifiedAt: FieldValue.serverTimestamp() });
+    tx.update(orderRef, { status: 'verified', paymentReview:false, checkPaymentAfter:FieldValue.delete(), paymentId: String(successful.cf_payment_id), receiptToken, verifiedAt: FieldValue.serverTimestamp() });
     tx.delete(lockRef);
   }).catch(async error=>{
-    await require('./_memberAlerts.cjs').paymentWarning(db,orderRef)
-      .catch(e=>console.error('Payment warning unavailable',e.code));
+    await flagPayment(db,orderRef,successful,'Paid order could not be assigned');
     throw error;
   });
   const finalOrder = await orderRef.get();
   return { order: finalOrder.data(), paymentId: finalOrder.get('paymentId'), receiptToken: finalOrder.get('receiptToken') };
+}
+
+async function flagPayment(db,ref,payment,issue) {
+  await db.runTransaction(async tx=>{
+    const order=await tx.get(ref);
+    if(!order.exists || order.get('status')==='verified' || order.get('paymentReview')) return;
+    tx.update(ref,{paymentReview:true,checkPaymentAfter:FieldValue.delete(),reviewAt:Date.now(),reviewIssue:issue,
+      reviewPaymentId:String(payment.cf_payment_id)});
+  });
+  await require('./_memberAlerts.cjs').paymentWarning(db,ref)
+    .catch(e=>console.error('Payment warning unavailable',e.code));
 }
 
 function json(statusCode, body) {

@@ -15,6 +15,14 @@ exports.handler=async event=>{
       const status=await require('./_account.cjs').removeData(db,require('./_cashfree').firebaseAdmin().auth,uid,'self');
       return json(status,{deleted:status===200});
     }
+    if(action==='directory'){
+      const member=await users.doc(uid).get();
+      if(member.get('status')!=='active'||member.get('authDisabled')) return json(403,{error:'Access denied'});
+      const rows=await users.where('status','==','active').select('name','flatNo','type','authDisabled','role').get();
+      return json(200,{players:rows.docs.filter(d=>!d.get('authDisabled') && d.get('role')!=='admin' &&
+        d.get('type')==='society' && d.get('name') && d.get('flatNo'))
+        .map(d=>({name:d.get('name'),flatNo:d.get('flatNo')}))});
+    }
     if(action==='history'){
       const rows=await feedback.where('uid','==',uid).get();
       const items=rows.docs.map(doc=>{

@@ -26,7 +26,7 @@ service cloud.firestore {
       function isOwner() {
         return isAuthenticated() && request.auth.uid == userId;
       }
-      allow read: if isOwner() || isAdmin() || (canPlay() && resource.data.status == 'active');
+      allow read: if isOwner() || isAdmin();
       allow write: if isAdmin();
       allow create: if isOwner()
         && request.resource.data.uid == userId
@@ -88,12 +88,9 @@ service cloud.firestore {
 
       allow update: if isAdmin();
 
-      // Allow users to cancel their own bookings
-      allow update: if canPlay()
-        && request.auth.uid == resource.data.uid
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'paymentStatus'])
-        && request.resource.data.status == 'cancelled'
-        && !existsAfter(/databases/$(database)/documents/slot_occupancy/$(bookingId));
+      // Legacy apps may replay the server's final state but cannot change it.
+      allow update: if canPlay() && resource.data.uid == request.auth.uid
+        && resource.data.status == 'cancelled' && request.resource.data == resource.data;
 
       allow delete: if isAdmin();
     }
@@ -158,7 +155,18 @@ service cloud.firestore {
     // Locks Collection
     // - Used for temporarily locking slots during Razorpay checkout
     match /locks/{lockId} {
-      allow read, write: if canPlay();
+      allow get: if canPlay();
+      function validLock() {
+        return canPlay() && request.resource.data.keys().hasOnly(['uid','timestamp'])
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.timestamp is int
+          && request.resource.data.timestamp >= request.time.toMillis() - 120000
+          && request.resource.data.timestamp <= request.time.toMillis() + 120000;
+      }
+      allow create: if validLock();
+      allow update: if validLock() && (resource.data.uid == request.auth.uid
+        || resource.data.timestamp <= request.time.toMillis() - 1080000);
+      allow delete: if isAdmin() || (canPlay() && resource.data.uid == request.auth.uid);
     }
   }
 }

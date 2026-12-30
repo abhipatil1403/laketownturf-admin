@@ -25,11 +25,7 @@ exports.handler = async (event) => {
       order.get('slot.startTime') === booking.startTime && order.get('slot.endTime') === booking.endTime && booking.paymentStatus === 'paid' && ['confirmed', 'completed'].includes(booking.status) && !!booking.cashfreeOrderId && !!booking.cashfreePaymentId;
     let fields = [];
     if (valid) {
-      const user = await db.collection('users').doc(booking.uid).get();
       fields = [
-        ['Receipt number', booking.cashfreePaymentId],
-        ['Player', user.get('name') || 'Lake Town Turf member'],
-        ['Flat', user.get('flatNo') || 'N/A'],
         ['Booking', `${booking.date} · ${booking.startTime}–${booking.endTime}`],
         ['Amount', `₹${Number(booking.amount).toFixed(2)}`],
         ['Booking status', booking.status.replaceAll('_', ' ')],
@@ -46,7 +42,7 @@ exports.handler = async (event) => {
         details:valid ? fields.map(([k,v])=>k+'  '+v).join('\n\n') : 'No confirmed paid booking matches this code.'})
     };
     if (test) return {statusCode:200,headers:{'content-type':'text/html','cache-control':'no-store'},body:html('invalid','Test payment','Sandbox receipt only. No entry.',fields)};
-    return { statusCode: 200, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }, body: html(valid ? 'verified' : 'invalid', valid ? 'Receipt is genuine' : 'Receipt not verified', valid ? 'Compare the receipt with these official details. Any edited date, slot, player, flat, or amount will not match.' : 'No current paid booking matches this QR code.', fields) };
+    return { statusCode: 200, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }, body: html(ok ? 'verified' : 'invalid', ok ? 'Confirmed for this slot' : valid ? 'Outside entry window' : 'Receipt not verified', ok ? 'Paid booking. Compare the slot and amount below.' : valid ? 'Genuine receipt. No entry at this time.' : 'No current paid booking matches this QR code.', fields) };
   } catch (error) {
     console.error('Receipt verification unavailable:', error.message);
     return { statusCode: 503, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }, body: html('invalid', 'Verification unavailable', 'Please try again or contact the turf office.') };

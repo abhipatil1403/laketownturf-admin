@@ -195,19 +195,6 @@ async function processProfileReminders(db, messaging, nowMs) {
 }
 
 async function processPlayerEngagement(db, messaging, now) {
-  const usersSnapshot = await db.collection('users').where('status', '==', 'active').get();
-  const bookingsSnapshot = await db.collection('bookings')
-    .where('status', 'in', ['confirmed', 'completed', 'CONFIRMED', 'COMPLETED', 'cancelled'])
-    .get();
-  const bookingsByUid = new Map();
-  bookingsSnapshot.forEach((doc) => {
-    const booking = doc.data();
-    if (!booking.uid) return;
-    const list = bookingsByUid.get(booking.uid) || [];
-    list.push(booking);
-    bookingsByUid.set(booking.uid, list);
-  });
-
   const nowMs = now.getTime();
   const local = istParts(now);
   const currentWeek = weekStartKey(local.year, local.month, local.day);
@@ -268,9 +255,26 @@ async function processPlayerEngagement(db, messaging, now) {
     if(!affected.has(b.uid)) affected.set(b.uid,[]);
     affected.get(b.uid).push(doc);
   }
+  // Keep closures on the 15 minute cadence. Compute stats hourly or when a
+  // new cancellation may trigger a personalised opening alert.
+  const statsDue=local.minute<15 || (daytime && available.some(b=>b.cancelledAt>=nowMs-900000));
+  const usersSnapshot=statsDue ? await db.collection('users').where('status','==','active').get() :
+    {docs:affected.size ? await db.getAll(...[...affected.keys()].filter(Boolean).map(uid=>db.collection('users').doc(uid))) : []};
+  const bookingsByUid=new Map();
+  if(statsDue){
+    const history=await db.collection('bookings')
+      .where('status','in',['confirmed','completed','CONFIRMED','COMPLETED','cancelled'])
+      .select('uid','date','startTime','endTime','status','cancelledByOffice','guests','players','amount','slotId').get();
+    history.forEach(doc=>{
+      const booking=doc.data();
+      if(!booking.uid) return;
+      if(!bookingsByUid.has(booking.uid)) bookingsByUid.set(booking.uid,[]);
+      bookingsByUid.get(booking.uid).push(booking);
+    });
+  }
   const processUser = async (userDoc) => {
     const user = userDoc.data();
-    if (user.authDisabled) return;
+    if (!user || user.authDisabled || user.status!=='active') return;
     const bookings = bookingsByUid.get(userDoc.id) || [];
     const prefs = user.notificationPreferences || {};
     if (user.fcmToken) {
@@ -282,6 +286,7 @@ async function processPlayerEngagement(db, messaging, now) {
           data:{kind:'closure',link:'laketownturf://bookings?bookingId='+encodeURIComponent(doc.id)}});
       }
     }
+    if (!statsDue) return;
     const officeWeeks = new Set(bookings.filter(b=>b.status==='cancelled' && b.cancelledByOffice && b.date)
       .map(b=>weekStartKey(...b.date.split('-').map(Number))));
     const { earned, sessions, counted } = earnedBadges(bookings, nowMs);
