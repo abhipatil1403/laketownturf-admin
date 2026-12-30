@@ -22,7 +22,7 @@ if (getApps().length === 0) {
 exports.handler = async (event) => {
   const headers = {
     'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Headers': 'Content-Type',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
     'Access-Control-Allow-Methods': 'POST, OPTIONS'
   };
 
@@ -35,57 +35,23 @@ exports.handler = async (event) => {
   }
 
   try {
-    const { token, tokens, title, body, data } = JSON.parse(event.body);
-
-    if (!token && (!tokens || tokens.length === 0)) {
-      return { statusCode: 400, headers, body: JSON.stringify({ error: 'FCM token(s) required' }) };
+    const { token, tokens, title, body, data, recipientUid } = JSON.parse(event.body);
+    const actor = await require('./_cashfree').authenticate(event);
+    if (!actor) return { statusCode: 401, headers, body: 'Unauthorized' };
+    const profile = await actor.db.collection('users').doc(actor.uid).get();
+    const admin = profile.get('role') === 'admin';
+    if (!admin && (tokens || !token || token !== profile.get('fcmToken') || (recipientUid && recipientUid !== actor.uid)))
+      return { statusCode: 403, headers, body: 'Access denied' };
+    const messaging = getMessaging();
+    if (tokens) {
+      const result = await messaging.sendEachForMulticast({tokens:[...new Set(tokens)],
+        android:{priority:'high',ttl:3600000}, data:{...data,title,body}});
+      return {statusCode:200,headers,body:JSON.stringify({failed:result.failureCount})};
     }
-
-    if (getApps().length === 0) {
-      return { statusCode: 500, headers, body: JSON.stringify({ error: 'Firebase Admin not initialized.' }) };
-    }
-
-    if (tokens && tokens.length > 0) {
-      const message = {
-        notification: {
-          title: title || 'Lake Town Turf',
-          body: body || '',
-        },
-        tokens: tokens,
-      };
-      if (data) message.data = data;
-
-      const response = await getMessaging().sendEachForMulticast(message);
-
-      return {
-        statusCode: 200,
-        headers,
-        body: JSON.stringify({ success: true, response }),
-      };
-    } else {
-      const message = {
-        notification: {
-          title: title || 'Lake Town Turf',
-          body: body || '',
-        },
-        token: token,
-      };
-      if (data) message.data = data;
-
-      const response = await getMessaging().send(message);
-
-      return {
-        statusCode: 200,
-        headers,
-        body: JSON.stringify({ success: true, response }),
-      };
-    }
-  } catch (error) {
-    console.error('Error sending notification:', error);
-    return {
-      statusCode: 500,
-      headers,
-      body: JSON.stringify({ error: 'Failed to send notification', details: error.message }),
-    };
+    await require('./_push.cjs').send(messaging, recipientUid || actor.uid, {token,notification:{title,body},data});
+    return {statusCode:200,headers,body:'{}'};
+  } catch (e) {
+    console.error('Notification failed', e.code);
+    return {statusCode:500,headers,body:'Delivery failed'};
   }
 };

@@ -17,6 +17,7 @@ service cloud.firestore {
 
     function canPlay() {
       return isAdmin() || (isAuthenticated()
+        && !get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('authDisabled', false)
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active');
     }
 
@@ -33,6 +34,12 @@ service cloud.firestore {
         && request.resource.data.role == 'user'
         && request.resource.data.status == 'pending'
         && request.resource.data.maintenanceCleared == false;
+      allow update: if isOwner() && !resource.data.get('authDisabled', false)
+        && (resource.data.get('profileReset', false) || (resource.data.name == '' && resource.data.phone == ''))
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','phone','address','flatNo','type','profileReset','status'])
+        && request.resource.data.type in ['society','outsider']
+        && request.resource.data.status == 'pending' && request.resource.data.profileReset == false
+        && request.resource.data.name.size() > 0 && request.resource.data.phone.size() >= 10;
       allow update: if isOwner()
         && request.resource.data.diff(resource.data).affectedKeys()
           .hasOnly(['name', 'savedPlayers', 'fcmToken']);
@@ -133,7 +140,18 @@ service cloud.firestore {
     // - Only admins can delete waitlists
     match /waitlists/{waitlistId} {
       allow read: if canPlay();
-      allow create, update: if canPlay();
+      function validList() {
+        return request.resource.data.slotId == waitlistId
+          && request.resource.data.date is string
+          && request.resource.data.uids is list;
+      }
+      allow create: if canPlay() && validList() && request.resource.data.uids == [request.auth.uid];
+      allow update: if canPlay() && validList()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['uids'])
+        && (request.resource.data.uids == resource.data.uids.removeAll([request.auth.uid])
+          || request.resource.data.uids == resource.data.uids
+          || (!(request.auth.uid in resource.data.uids)
+            && request.resource.data.uids == resource.data.uids.concat([request.auth.uid])));
       allow delete: if isAdmin();
     }
 

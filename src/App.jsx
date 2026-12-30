@@ -8,11 +8,11 @@ import { useAdminNotifications } from './hooks/useAdminNotifications';
 import Login from './pages/Login';
 import AdminLayout from './components/AdminLayout';
 
-import UsersPage from './pages/UsersPage';
-import SlotsPage from './pages/SlotsPage';
-import BookingsPage from './pages/BookingsPage';
-import SettingsPage from './pages/SettingsPage';
-import FeedbackPage from './pages/FeedbackPage';
+const UsersPage = React.lazy(() => import('./pages/UsersPage'));
+const SlotsPage = React.lazy(() => import('./pages/SlotsPage'));
+const BookingsPage = React.lazy(() => import('./pages/BookingsPage'));
+const SettingsPage = React.lazy(() => import('./pages/SettingsPage'));
+const FeedbackPage = React.lazy(() => import('./pages/FeedbackPage'));
 import PrivacyPolicy from './pages/PrivacyPolicy';
 import TermsOfService from './pages/TermsOfService';
 import AppRedirect from './pages/AppRedirect';
@@ -110,6 +110,7 @@ function AdminApp() {
       {offline && <div role="alert" className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 bg-darkNavy text-white rounded-xl p-3 shadow-lg">
         Offline. Data may be out of date. Reconnect before making changes.
       </div>}
+      <React.Suspense fallback={<p role="status" className="p-6 text-textSecondary">Loading…</p>}>
       <Routes>
         <Route 
           path="/login" 
@@ -137,6 +138,7 @@ function AdminApp() {
           <Route path="feedback" element={<FeedbackPage />} />
         </Route>
       </Routes>
+      </React.Suspense>
     </BrowserRouter>
   );
 }

@@ -68,8 +68,8 @@ test('only refund creation uses SSH and keeps Cashfree authorization headers', a
   const module = {exports:{}};
   require('node:vm').runInNewContext(require('node:fs').readFileSync(require.resolve('../netlify/functions/_cashfree.js'),'utf8'), {
     module, process:{env:{CASHFREE_CLIENT_ID:'test-id', CASHFREE_CLIENT_SECRET:'test-secret'}},
-    require:name => name === './_refundTransport.cjs' ? {postRefund:send('ssh')} : require(name),
-    fetch:send('direct')
+    require:name => name === './_refundTransport.cjs' ? {postRefund:send('ssh')} : require(name === './_readBreaker.cjs' ? '../netlify/functions/_readBreaker.cjs' : name),
+    AbortSignal, fetch:send('direct')
   });
   const request = module.exports.cashfreeRequest;
   const path = '/orders/ltt_'+'1'.repeat(32)+'/refunds';

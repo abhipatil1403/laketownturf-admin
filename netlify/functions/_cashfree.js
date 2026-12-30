@@ -18,16 +18,16 @@ async function authenticate(event, requireAdmin = false) {
   if (!match) return null;
   const { auth, db } = firebaseAdmin();
   let decoded;
-  try { decoded = await auth.verifyIdToken(match[1]); }
+  try { decoded = await auth.verifyIdToken(match[1], true); }
   catch (error) {
-    if (['auth/id-token-expired','auth/id-token-revoked','auth/invalid-id-token','auth/argument-error'].includes(error.code)) return null;
+    if (['auth/user-disabled','auth/user-not-found','auth/id-token-expired','auth/id-token-revoked','auth/invalid-id-token','auth/argument-error'].includes(error.code)) return null;
     throw error;
   }
   if (requireAdmin) {
     const user = await db.collection('users').doc(decoded.uid).get();
     if (user.get('role') !== 'admin') return null;
   }
-  return { uid: decoded.uid, db };
+  return { uid: decoded.uid, db, authTime: decoded.auth_time };
 }
 
 function cashfreeConfig() {
@@ -39,11 +39,14 @@ function cashfreeConfig() {
   return { id, secret, base: env === 'production' ? 'https://api.cashfree.com/pg' : 'https://sandbox.cashfree.com/pg', env };
 }
 
+const guardRead = require('./_readBreaker.cjs').readBreaker();
 async function cashfreeRequest(path, options = {}) {
   const cfg = cashfreeConfig();
   const send = options.method === 'POST' && path.endsWith('/refunds')
     ? require('./_refundTransport.cjs').postRefund : fetch;
-  const response = await send(`${cfg.base}${path}`, {
+  const read = !options.method || options.method === "GET";
+  const request = () => send(`${cfg.base}${path}`, {
+    ...(read ? {signal:AbortSignal.timeout(10000)} : {}),
     ...options,
     headers: {
       'x-client-id': cfg.id,
@@ -54,6 +57,7 @@ async function cashfreeRequest(path, options = {}) {
       ...(options.headers || {}),
     },
   });
+  const response = read ? await guardRead(request) : await request();
   const text = await response.text();
   let data;
   try { data = text ? JSON.parse(text) : {}; } catch { data = {}; }

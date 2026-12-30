@@ -51,7 +51,7 @@ export default function AdminLayout() {
       {/* Mobile Header */}
       <div inert={sidebarOpen} className="md:hidden flex items-center justify-between p-4 border-b border-cardBorder bg-darkNavySurface shrink-0 z-20">
         <div className="flex items-center">
-          <img src="/pitch.svg" width="38" alt="" />
+          <img src="/pitch.svg" width="38" height="38" decoding="async" alt="" />
             <div className="ml-3"><strong>Lake Town Turf</strong><div className="eyebrow">Admin</div></div>
         </div>
         <button ref={opener} aria-expanded={sidebarOpen} aria-controls="admin-nav" aria-label="Open navigation" onClick={() => setSidebarOpen(true)} className="p-2 text-textSecondary hover:text-textPrimary">
@@ -75,7 +75,7 @@ export default function AdminLayout() {
       `}>
         <div className="h-24 flex items-center justify-between px-5 border-b border-cardBorder shrink-0">
           <div className="flex items-center">
-            <img src="/pitch.svg" width="38" alt="" />
+            <img src="/pitch.svg" width="38" height="38" decoding="async" alt="" />
             <div className="ml-3"><strong>Lake Town Turf</strong><div className="eyebrow">Admin</div></div>
           </div>
           <button ref={closeButton} aria-label="Close navigation" className="md:hidden p-2 text-textSecondary" onClick={dismiss}>

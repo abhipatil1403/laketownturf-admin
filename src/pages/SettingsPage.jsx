@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { collection, onSnapshot, getDocs, doc, setDoc } from 'firebase/firestore';
-import { db } from '../firebase';
+import { collection, onSnapshot, getDocs, doc, runTransaction } from 'firebase/firestore';
+import { auth, db } from '../firebase';
 import WeeklyClosures from './WeeklyClosures';
 import PricingSettings from './PricingSettings';
 import { Save, AlertTriangle } from 'lucide-react';
@@ -68,22 +68,32 @@ export default function SettingsPage() {
   }, []);
 
   const handleSave = async () => {
+    if (isSaving) return;
+    if (initialSettings && initialSettings.maintenanceMode !== settings.maintenanceMode &&
+        !window.confirm(settings.maintenanceMode ? 'Pause new bookings and notify members?' : 'Resume bookings and notify members?')) return;
     setIsSaving(true);
     setError('');
     setSuccess('');
     try {
       const docRef = doc(db, 'settings', 'general');
-      await setDoc(docRef, settings, { merge: true });
+      const changed = await runTransaction(db, async tx => {
+        const previous = (await tx.get(docRef)).data() || {};
+        if (Object.keys(settings).some(k => (previous[k] ?? (k==='maintenanceMode' ? false : '')) !== initialSettings?.[k]))
+          throw new Error('Settings changed in another window. Reload before saving.');
+        tx.set(docRef, settings, {merge:true});
+        return Boolean(previous.maintenanceMode) !== settings.maintenanceMode;
+      });
       
       // If maintenance mode toggled, send notification
-      if (initialSettings && initialSettings.maintenanceMode !== settings.maintenanceMode) {
+      if (changed) {
         const usersSnap = await getDocs(collection(db, 'users'));
-        const tokens = [];
+        const unique = new Set();
         usersSnap.forEach(docSnap => {
           const data = docSnap.data();
-          if (data.fcmToken) tokens.push(data.fcmToken);
+          if (data.fcmToken && !data.authDisabled) unique.add(data.fcmToken);
         });
 
+        const tokens = [...unique];
         if (tokens.length > 0) {
           const title = settings.maintenanceMode ? 'Turf maintenance update' : 'Turf maintenance ended';
           const body = settings.maintenanceMode 
@@ -93,9 +103,9 @@ export default function SettingsPage() {
           // Send in chunks of 500
           for (let i = 0; i < tokens.length; i += 500) {
              const chunk = tokens.slice(i, i + 500);
-             fetch('/.netlify/functions/notify', {
+             await fetch('/.netlify/functions/notify', {
                method: 'POST',
-               headers: { 'Content-Type': 'application/json' },
+               headers: { 'Content-Type': 'application/json', Authorization: 'Bearer '+await auth.currentUser.getIdToken() },
                body: JSON.stringify({ tokens: chunk, title, body, data: { link: 'laketownturf://home' } })
              }).catch(console.error);
           }

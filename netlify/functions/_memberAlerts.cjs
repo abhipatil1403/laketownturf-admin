@@ -20,7 +20,7 @@ async function paymentWarning(db,ref) {
   });
   if(!uid) return;
   const token=(await db.collection('users').doc(uid).get()).get('fcmToken');
-  if(token) await require('firebase-admin/messaging').getMessaging().send({token,
+  if(token) await require('./_push.cjs').send(require('firebase-admin/messaging').getMessaging(), uid, {token,
     notification:{title:'We’re checking your payment',body:'Your booking isn’t confirmed yet. Please don’t pay again. Check Bookings or contact the office.'},
     data:{kind:'payment_review',link:'laketownturf://bookings'}});
 }

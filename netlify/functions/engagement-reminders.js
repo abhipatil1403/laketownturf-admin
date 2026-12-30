@@ -143,7 +143,7 @@ async function claimNewBadges(db, userId, earned) {
 async function sendClaimed(db, messaging, eventRefs, message) {
   if (eventRefs.length === 0) return false;
   try {
-    await messaging.send(message);
+    await require('./_push.cjs').send(messaging, message.recipientUid, message);
     const batch = db.batch();
     eventRefs.forEach((ref) => batch.set(ref, { state: 'sent', sentAt: Timestamp.now() }, { merge: true }));
     await batch.commit();
@@ -183,7 +183,7 @@ async function processProfileReminders(db, messaging, nowMs) {
     const eventRef = await claimEvent(db, `profile_${targetDoc.id}`);
     if (!eventRef) continue;
     const sent = await sendClaimed(db, messaging, [eventRef], {
-      token: target.fcmToken,
+      recipientUid: targetDoc.id, token: target.fcmToken,
       notification: {
         title: 'Your Lake Town Turf profile is waiting',
         body: 'Complete Player Details to request office approval.',
@@ -270,13 +270,14 @@ async function processPlayerEngagement(db, messaging, now) {
   }
   const processUser = async (userDoc) => {
     const user = userDoc.data();
+    if (user.authDisabled) return;
     const bookings = bookingsByUid.get(userDoc.id) || [];
     const prefs = user.notificationPreferences || {};
     if (user.fcmToken) {
       for (const doc of affected.get(userDoc.id) || []) {
         const b=doc.data();
         const ref=await claimEvent(db,'closure_'+doc.id+'_'+b.timestamp);
-        if (ref) await sendClaimed(db,messaging,[ref],{token:user.fcmToken,
+        if (ref) await sendClaimed(db,messaging,[ref],{recipientUid:userDoc.id,token:user.fcmToken,
           notification:{title:'Your booking needs attention',body:dateLabel(b.date)+' at '+timeLabel(b.startTime)+' is affected by a closure or schedule change. Contact the office.'},
           data:{kind:'closure',link:'laketownturf://bookings?bookingId='+encodeURIComponent(doc.id)}});
       }
@@ -296,7 +297,7 @@ async function processPlayerEngagement(db, messaging, now) {
         const body = names.length === 1 ? `You earned ${names[0]}. See it in My Activity.`
           : `${names.slice(0, 2).join(' and ')}${names.length > 2 ? `, plus ${names.length - 2} more` : ''}. See your badges in My Activity.`;
         await sendClaimed(db, messaging, badgeEventRefs.map(({ ref }) => ref), {
-          token: user.fcmToken,
+          recipientUid: userDoc.id, token: user.fcmToken,
           notification: { title, body },
           data: { link: 'laketownturf://analytics', kind: 'badge_unlocked' },
         });
@@ -309,7 +310,7 @@ async function processPlayerEngagement(db, messaging, now) {
         const group = kind==='opening' ? 'opening' : ['recap','comeback'].includes(kind) ? 'engagement' : 'activity';
         if (prefs[group]===false) return;
         const ref = await claimEvent(db,[kind,uid,key].join('_'));
-        if (ref) await sendClaimed(db,messaging,[ref],{token:user.fcmToken,notification:{title,body},data:{kind,link:'laketownturf://'+path}});
+        if (ref) await sendClaimed(db,messaging,[ref],{recipientUid:userDoc.id,token:user.fcmToken,notification:{title,body},data:{kind,link:'laketownturf://'+path}});
       };
       const progress=require('./_memberAlerts.cjs').achievements(sessions,(w,weeks)=>streakFrom(w,weeks,officeWeeks));
       const changes=user.notificationRecords;
@@ -351,7 +352,7 @@ async function processPlayerEngagement(db, messaging, now) {
       const favorite = [...frequencies].sort((a,b)=>b[1]-a[1])[0];
       const match = available.find(b=>b.uid!==uid && favorite?.[1]>=2 &&
         favorite[0]===new Date(b.date).getUTCDay()+'_'+b.startTime && !counted.some(c=>c.date===b.date));
-      if (match && prefs.opening!==false) {
+      if (match && prefs.opening===true) {
         const daily=await claimEvent(db,'opening_day_'+uid+'_'+today);
         if (daily) await send('opening',match.slotId,'Your usual slot is back!',dateLabel(match.date)+' at '+timeLabel(match.startTime)+' IST. Tap to check availability.',
           'home?date='+match.date+'&slotId='+encodeURIComponent(match.slotId));
@@ -367,7 +368,7 @@ async function processPlayerEngagement(db, messaging, now) {
     const eventRef = await claimEvent(db, `streak_${userDoc.id}_${currentWeek}`);
     if (eventRef) {
       await sendClaimed(db, messaging, [eventRef], {
-        token: user.fcmToken,
+        recipientUid: userDoc.id, token: user.fcmToken,
         notification: {
           title: 'Keep your turf streak going 🔥',
           body: `You’re on a ${streak}-week run. Book a slot for this week to keep it alive.`,

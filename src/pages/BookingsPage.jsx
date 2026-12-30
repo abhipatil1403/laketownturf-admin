@@ -13,6 +13,11 @@ export default function BookingsPage() {
   const [error, setError] = useState('');
   const [filter, setFilter] = useState('all'); // 'pending_verification', 'upcoming', 'past', 'all'
   const [searchQuery, setSearchQuery] = useState(location.state?.searchQuery || '');
+  const [filterText, setQuery] = useState(searchQuery);
+  useEffect(() => {
+    const timer = setTimeout(() => setQuery(searchQuery.trim().toLowerCase()), 160);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
   const [expandedBookingId, setExpandedBookingId] = useState(null);
 
   // Cancellation Modal State
@@ -164,8 +169,8 @@ export default function BookingsPage() {
           
           fetch('/.netlify/functions/notify', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ token: user.fcmToken, title, body, data: { link: 'laketownturf://bookings?bookingId=' + encodeURIComponent((newStatus === 'confirmed' && booking.cashfreeOrderId ? 'receipt:' : '') + targetId) } })
+            headers: { 'Content-Type': 'application/json', Authorization: 'Bearer '+await auth.currentUser.getIdToken() },
+            body: JSON.stringify({ token: user.fcmToken, recipientUid: booking.uid, title, body, data: { link: 'laketownturf://bookings?bookingId=' + encodeURIComponent((newStatus === 'confirmed' && booking.cashfreeOrderId ? 'receipt:' : '') + targetId) } })
           }).catch(err => console.error('Notification error:', err));
         }
       }
@@ -174,7 +179,7 @@ export default function BookingsPage() {
       if (newStatus === 'cancelled' && booking?.slotId) {
         fetch('/.netlify/functions/notify-waitlist', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer '+await auth.currentUser.getIdToken() },
           body: JSON.stringify({
             slotId: booking.slotId,
             date: booking.date,
@@ -193,8 +198,8 @@ export default function BookingsPage() {
     let filtered = bookings;
     
     // Search filter
-    if (searchQuery) {
-      const lowerQuery = searchQuery.toLowerCase();
+    if (filterText) {
+      const lowerQuery = filterText;
       filtered = filtered.filter(b => {
         const user = usersMap[b.uid];
         const name = user?.name?.toLowerCase() || '';

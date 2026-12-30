@@ -17,7 +17,7 @@ exports.handler = async (event) => {
     const authorization = event.headers?.authorization || event.headers?.Authorization || '';
     const match = /^Bearer\s+(.+)$/i.exec(authorization);
     if (!match) return response(401, { error: 'Admin sign-in required' });
-    const admin = await auth.verifyIdToken(match[1]);
+    const admin = await auth.verifyIdToken(match[1], true);
     const adminDoc = await db.collection('users').doc(admin.uid).get();
     if (!adminDoc.exists || adminDoc.get('role') !== 'admin') return response(403, { error: 'Admin access required' });
 
@@ -33,45 +33,30 @@ exports.handler = async (event) => {
     const userSnap = await userRef.get();
     if (!userSnap.exists) return response(404, { error: 'User profile not found' });
 
-    if (action === 'disable_auth' || action === 'enable_auth') {
-      await auth.updateUser(userId, { disabled: action === 'disable_auth' });
-      await userRef.update({ authDisabled: action === 'disable_auth', updatedAt: new Date() });
-      return response(200, { success: true, action });
+    if (userSnap.get('role')==='admin') return response(403,{error:'Protected account'});
+    const {removeData,reset}=require('./_account.cjs');
+    if (action==='disable_auth' || action==='enable_auth') {
+      const disabled=action==='disable_auth';
+      await auth.updateUser(userId,{disabled});
+      await userRef.update({authDisabled:disabled,updatedAt:new Date()});
+      if(disabled) await auth.revokeRefreshTokens(userId);
+    } else if(action==='reset_profile') {
+      await userRef.update(reset);
+    } else {
+      const status=await removeData(db,auth,userId,action);
+      if(status!==200) return response(status,{error:'Resolve active bookings, checkouts and refunds before removing data.'});
     }
-
-    if (action === 'reset_profile') {
-      await userRef.update({
-        name: '', phone: '', flatNo: '', address: '', type: 'SOCIETY',
-        status: 'pending', revocationReason: '', savedPlayers: [], fcmToken: '',
-        updatedAt: new Date(),
-      });
-      return response(200, { success: true, action });
-    }
-
-    const collections = ['bookings', 'waitlists', 'locks', 'profile_reminder_targets', 'feedback', 'cashfree_orders', 'receipt_verifications'];
-    for (const collectionName of collections) {
-      const snapshot = await db.collection(collectionName).where('uid', '==', userId).get();
-      for (let start = 0; start < snapshot.docs.length; start += 200) {
-        const batch = db.batch();
-        snapshot.docs.slice(start, start + 200).forEach((item) => {
-          batch.delete(item.ref, { lastUpdateTime: item.updateTime });
-          if (collectionName === 'bookings') batch.delete(db.collection('slot_occupancy').doc(item.id));
-        });
-        await batch.commit();
-      }
-    }
-
-    if (action === 'clear_data') {
-      await userRef.update({
-        name: '', phone: '', flatNo: '', address: '', savedPlayers: [], fcmToken: '',
-        status: 'pending', updatedAt: new Date(),
-      });
-      return response(200, { success: true, action });
-    }
-
-    await userRef.delete();
-    await auth.deleteUser(userId);
-    return response(200, { success: true, action });
+    const titles={disable_auth:'Sign-in disabled',enable_auth:'Sign-in restored',reset_profile:'Profile reset',
+      clear_data:'Account data cleared',delete_account:'Account deleted'};
+    const token=userSnap.get('fcmToken');
+    let submitted=false;
+    if(token) try {
+      await require('./_push.cjs').send(require('firebase-admin/messaging').getMessaging(),userId,{
+        token,notification:{title:titles[action],body:['reset_profile','clear_data'].includes(action)
+          ? 'Open the app to complete your profile again.' : 'Contact the society office for details.'}});
+      submitted=true;
+    } catch(e){ console.warn('Account alert failed',e.code); }
+    return response(200,{success:true,action,submitted});
   } catch (error) {
     console.error('Admin user action failed:', error.message);
     return response(500, { error: 'The user action could not be completed' });

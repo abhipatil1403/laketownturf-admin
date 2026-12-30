@@ -10,6 +10,11 @@ exports.handler=async event=>{
     if(!actor) return json(403,{error:'Access denied'});
     const {uid,db}=actor;
     const users=db.collection('users'), feedback=db.collection('feedback');
+    if(action==='deleteSelf'){
+      if(!actor.authTime || Date.now()/1000-actor.authTime>600) return json(401,{error:'Recent sign-in required'});
+      const status=await require('./_account.cjs').removeData(db,require('./_cashfree').firebaseAdmin().auth,uid,'self');
+      return json(status,{deleted:status===200});
+    }
     if(action==='history'){
       const rows=await feedback.where('uid','==',uid).get();
       const items=rows.docs.map(doc=>{
@@ -36,7 +41,7 @@ exports.handler=async event=>{
       try {
         const user=(await users.doc(owner).get()).data();
         if(user?.fcmToken && user.notificationPreferences?.feedback!==false){
-          await getMessaging().send({token:user.fcmToken,notification:{title:'You’ve received a response',body:'The society office has replied to your feedback.'},
+          await require('./_push.cjs').send(getMessaging(), owner, {token:user.fcmToken,notification:{title:'You’ve received a response',body:'The society office has replied to your feedback.'},
             data:{kind:'feedback_reply',link:'laketownturf://feedback?thread='+encodeURIComponent(id)}});
         }
       } catch(e){console.error('Feedback notification failed',e.code);return json(200,{saved:true,deliveryFailed:true});}

@@ -34,7 +34,7 @@ export default function Login() {
     <main className="login min-h-dvh grid place-items-center p-4">
       <section className="w-full max-w-md bg-darkNavySurface rounded-2xl overflow-hidden border border-cardBorder shadow-2xl">
         <div className="pitch p-7 sm:p-9">
-          <img src="/pitch.svg" width="48" alt="" className="mb-8"/>
+          <img src="/pitch.svg" width="48" height="48" decoding="async" alt="" className="mb-8"/>
           <div className="eyebrow">Admin portal</div>
           <h1 className="text-3xl font-bold mt-2">Lake Town Turf</h1>
         </div>

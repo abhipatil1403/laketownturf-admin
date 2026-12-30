@@ -76,6 +76,9 @@ exports.handler = async (event) => {
       if (booking.exists && booking.get('status') !== 'cancelled')
         return json(409, {error:'Slot is already booked.'});
       const recent = (limit.get('attempts') || []).filter(t => t > now - 60000);
+      const current = await tx.get(db.collection('users').doc(actor.uid));
+      if (!current.exists || current.get('authDisabled') || (current.get('role')!=='admin' && current.get('status')!=='active'))
+        return json(403,{error:'Account access changed. Please sign in again.'});
       const day = await tx.get(orders.where('slot.date', '==', date));
       for (const doc of day.docs) {
         const old = doc.data();

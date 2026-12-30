@@ -43,6 +43,7 @@ const handler = async (event) => {
       .where('date', 'in', [todayStr, tomorrowStr])
       .get();
       
+    const profiles = new Map();
     const promises = [];
     
     bookingsSnapshot.forEach(doc => {
@@ -102,11 +103,13 @@ const handler = async (event) => {
           try {
             // Fetch user to get FCM token
             const userRef = db.collection('users').doc(booking.uid);
-            const userDoc = await userRef.get();
+            if (!profiles.has(booking.uid)) profiles.set(booking.uid, userRef.get());
+            const userDoc = await profiles.get(booking.uid);
+            if (userDoc.get("authDisabled")) return;
             const token = userDoc.exists ? userDoc.data().fcmToken : null;
             if (!token || userDoc.data().notificationPreferences?.[deadline?'deadline':'match']===false) return;
 
-            await messaging.send({
+            await require('./_push.cjs').send(messaging, booking.uid, {
               token,
               notification: { title, body },
               data: { link: 'laketownturf://bookings?bookingId=' + encodeURIComponent((showReceipt ? 'receipt:' : '') + doc.id), kind: deadline?'cancellation_deadline':'booking_reminder' }

@@ -34,7 +34,7 @@ async function sync(db,id) {
   if (alert) {
     try {
       const token=(await db.collection('users').doc(order.get('uid')).get()).get('fcmToken');
-      if (token) await require('firebase-admin/messaging').getMessaging().send({token,...alert});
+      if (token) await require('./_push.cjs').send(require('firebase-admin/messaging').getMessaging(), order.get('uid'), {token,...alert});
     } catch (error) {
       console.error('Refund notification failed',error.code);
     }

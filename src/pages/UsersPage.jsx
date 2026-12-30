@@ -11,6 +11,11 @@ export default function UsersPage() {
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState(location.state?.searchQuery || '');
+  const [filterText, setQuery] = useState(searchQuery);
+  useEffect(() => {
+    const timer = setTimeout(() => setQuery(searchQuery.trim().toLowerCase()), 160);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
 
   // Revocation Modal State
   const [revokingUserId, setRevokingUserId] = useState(null);
@@ -46,6 +51,7 @@ export default function UsersPage() {
 
   const handleUpdateStatus = async (userId, newStatus, reason = null) => {
     try {
+      if (!window.confirm((newStatus === 'active' ? 'Approve access for ' : 'Revoke access for ')+(users.find(u=>u.id===userId)?.email || userId)+'?')) return;
       const userRef = doc(db, 'users', userId);
       const updateData = { status: newStatus };
       if (reason && newStatus === 'rejected') {
@@ -67,8 +73,8 @@ export default function UsersPage() {
           
         fetch('/.netlify/functions/notify', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ token: user.fcmToken, title, body, data: { link: newStatus === 'active' ? 'laketownturf://home' : 'laketownturf://profile' } })
+          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer '+await auth.currentUser.getIdToken() },
+          body: JSON.stringify({ token: user.fcmToken, recipientUid: userId, title, body, data: { link: newStatus === 'active' ? 'laketownturf://home' : 'laketownturf://profile' } })
         }).catch(err => console.error('Notification error:', err));
       }
     } catch (error) {
@@ -78,7 +84,8 @@ export default function UsersPage() {
   };
 
   const runUserAction = async () => {
-    if (!actionUser || !actionType) return;
+    if (!actionUser || !actionType || actionBusy) return;
+    if (!window.confirm(actionCopy[actionType][0]+' '+(actionUser.email || actionUser.name)+'\n'+actionCopy[actionType][1])) return;
     setActionBusy(true);
     try {
       const token = await auth.currentUser?.getIdToken();
@@ -89,6 +96,7 @@ export default function UsersPage() {
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Action failed');
+      alert(result.submitted ? 'Action completed. Notification submitted.' : 'Action completed. No notification could be submitted.');
       setActionUser(null);
       setActionType(null);
     } catch (error) {
@@ -113,8 +121,8 @@ export default function UsersPage() {
   const getFilteredUsers = () => {
     let filtered = users.filter(u => u.role !== 'admin');
 
-    if (searchQuery) {
-      const q = searchQuery.toLowerCase();
+    if (filterText) {
+      const q = filterText;
       filtered = filtered.filter(u => {
         return (u.name?.toLowerCase().includes(q) ||
                 u.email?.toLowerCase().includes(q) ||
@@ -358,7 +366,7 @@ export default function UsersPage() {
               {actionCopy[actionType][1]}<br />
               <span className="text-textPrimary font-medium">{actionUser.name || actionUser.email}</span>
             </p>
-            <div className="grid grid-cols-2 gap-2 mb-5">
+            {!actionType.endsWith("_auth") && <div className="grid grid-cols-2 gap-2 mb-5">
               {[
                 ['clear_data', 'Clear data', Eraser],
                 ['reset_profile', 'Reset profile', RotateCcw],
@@ -367,7 +375,7 @@ export default function UsersPage() {
                   <Icon size={16} /> {label}
                 </button>
               ))}
-            </div>
+            </div>}
             <div className="flex justify-end gap-3">
               <button onClick={() => { setActionUser(null); setActionType(null); }} className="px-4 py-2 text-textSecondary">Cancel</button>
               <button disabled={actionBusy} onClick={runUserAction} className={`px-4 py-2 rounded font-bold ${actionType === 'delete_account' ? 'bg-dangerRed text-darkNavy' : 'bg-primaryGreen text-darkNavy'}`}>
